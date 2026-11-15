@@ -1,0 +1,298 @@
+'use strict';
+/* Datos del juego: recursos, terrenos, facciones, criaturas, edificios, hechizos y artefactos */
+const D = {};
+
+D.RES = ['gold', 'wood', 'ore', 'crystal'];
+D.RES_NAME = { gold: 'Oro', wood: 'Madera', ore: 'Mineral', crystal: 'Cristal' };
+D.RES_ICON = { gold: '💰', wood: '🪵', ore: '🪨', crystal: '💎' };
+D.RES_VALUE = { gold: 1, wood: 125, ore: 125, crystal: 400 };
+
+D.TERRAIN = [
+  { id: 'grass', name: 'Pradera', cost: 100, color: '#4f8f34', c2: '#63a845', veg: ['🌳', '🌲', '🌳'], rock: ['⛰️'] },
+  { id: 'dirt', name: 'Tierra', cost: 100, color: '#7d6040', c2: '#937451', veg: ['🌲', '🌳'], rock: ['⛰️'] },
+  { id: 'sand', name: 'Arena', cost: 150, color: '#d4b96e', c2: '#e6cf8d', veg: ['🌵', '🌴'], rock: ['⛰️'] },
+  { id: 'snow', name: 'Nieve', cost: 150, color: '#d9e3ec', c2: '#f2f6f9', veg: ['🌲'], rock: ['🏔️'] },
+  { id: 'swamp', name: 'Pantano', cost: 175, color: '#3d5638', c2: '#4f6b44', veg: ['🌿', '🍄', '🌳'], rock: ['⛰️'] },
+  { id: 'lava', name: 'Páramo ígneo', cost: 125, color: '#5a3830', c2: '#73463a', veg: ['🌋'], rock: ['⛰️'] },
+  { id: 'water', name: 'Agua', cost: 0, color: '#2b5c8f', c2: '#3a74ad', veg: [], rock: [], water: true },
+];
+D.WATER = 6;
+D.ROAD_COST = 75;
+
+D.PLAYER_COLORS = [
+  { name: 'Rojo', c: '#d63c3c' },
+  { name: 'Azul', c: '#3a6fd8' },
+  { name: 'Verde', c: '#36a548' },
+  { name: 'Morado', c: '#9a4fd0' },
+];
+D.NEUTRAL_COLOR = '#8f8f8f';
+
+D.STAT_NAME = { att: 'Fuerza', def: 'Defensa', int: 'Inteligencia', pow: 'Potencia' };
+D.STAT_ICON = { att: '💪', def: '🛡️', int: '🧠', pow: '✨' };
+D.STAT_DESC = {
+  att: 'Suma su valor al ataque de todas tus criaturas.',
+  def: 'Suma su valor a la defensa de todas tus criaturas.',
+  int: 'Cada punto da 10 de maná máximo y acelera su recuperación.',
+  pow: 'Aumenta el daño, la curación y la duración de los hechizos.',
+};
+
+/* ---------- Criaturas ---------- */
+D.CR = {};
+function cr(id, name, fac, tier, att, def, min, max, hp, spd, gr, gold, emoji, ab, crystal) {
+  D.CR[id] = Object.assign({ id, name, fac, tier, att, def, min, max, hp, spd, gr, gold, crystal: crystal || 0, emoji }, ab || {});
+}
+// Alianza del Alba
+cr('lancero', 'Lancero', 'alba', 1, 4, 5, 1, 3, 10, 4, 14, 60, '💂');
+cr('ballestero', 'Ballestero', 'alba', 2, 6, 3, 2, 3, 10, 4, 9, 140, '🏹', { shots: 10 });
+cr('grifo', 'Grifo', 'alba', 3, 8, 8, 3, 6, 25, 6, 6, 260, '🦅', { fly: 1, retal2: 1 });
+cr('caballero', 'Caballero', 'alba', 4, 14, 12, 8, 14, 70, 7, 3, 1000, '🏇', { charge: 1 });
+cr('serafin', 'Serafín', 'alba', 5, 20, 20, 30, 45, 200, 9, 1, 3200, '👼', { fly: 1 }, 2);
+// Bosque Esmeralda
+cr('hada', 'Hada', 'bosque', 1, 3, 2, 1, 2, 5, 7, 16, 45, '🧚', { fly: 1 });
+cr('arquero', 'Arquero élfico', 'bosque', 2, 8, 5, 2, 4, 14, 6, 8, 180, '🧝', { shots: 12, double: 1 });
+cr('lobo', 'Lobo gris', 'bosque', 3, 9, 6, 4, 7, 28, 8, 6, 290, '🐺');
+cr('unicornio', 'Unicornio', 'bosque', 4, 14, 12, 12, 18, 90, 7, 3, 1050, '🦄', { resist: 1 });
+cr('dragon_verde', 'Dragón esmeralda', 'bosque', 5, 20, 18, 30, 50, 200, 10, 1, 3300, '🐉', { fly: 1 }, 2);
+// Torre Arcana
+cr('buho', 'Búho arcano', 'torre', 1, 4, 3, 1, 3, 6, 7, 14, 55, '🦉', { fly: 1 });
+cr('golem', 'Gólem de piedra', 'torre', 2, 6, 9, 3, 5, 24, 3, 7, 170, '🗿', { resist: 1 });
+cr('mago', 'Mago', 'torre', 3, 10, 7, 6, 9, 25, 5, 5, 350, '🧙', { shots: 16, noPenalty: 1 });
+cr('genio', 'Genio', 'torre', 4, 13, 12, 12, 16, 55, 9, 3, 950, '🧞', { fly: 1 });
+cr('tormenta', 'Señor de la tormenta', 'torre', 5, 20, 20, 30, 40, 220, 7, 1, 3300, '⛈️', { shots: 12 }, 2);
+// Necrópolis
+cr('esqueleto', 'Esqueleto', 'necro', 1, 5, 4, 1, 3, 6, 4, 15, 55, '💀');
+cr('zombi', 'Zombi', 'necro', 2, 5, 5, 2, 3, 20, 3, 9, 120, '🧟');
+cr('espectro', 'Espectro', 'necro', 3, 8, 7, 3, 6, 22, 7, 6, 270, '👻', { fly: 1 });
+cr('vampiro', 'Vampiro', 'necro', 4, 12, 10, 6, 10, 45, 8, 3, 950, '🧛', { fly: 1, drain: 1, noRetal: 1 });
+cr('liche', 'Liche', 'necro', 5, 19, 17, 25, 40, 180, 6, 1, 3000, '☠️', { shots: 12 }, 2);
+// Abismo
+cr('diablillo', 'Diablillo', 'abismo', 1, 4, 3, 1, 3, 5, 6, 15, 50, '👿');
+cr('can', 'Can infernal', 'abismo', 2, 7, 5, 2, 4, 15, 7, 8, 160, '🐕', { double: 1 });
+cr('demonio', 'Demonio', 'abismo', 3, 10, 10, 5, 8, 35, 5, 5, 320, '😈');
+cr('efrit', 'Efrit', 'abismo', 4, 14, 11, 12, 16, 55, 9, 3, 1000, '🔥', { fly: 1 });
+cr('senor_abismo', 'Señor del Abismo', 'abismo', 5, 22, 18, 30, 45, 220, 8, 1, 3200, '👹', { pierce: 1 }, 2);
+// Clanes Salvajes
+cr('goblin', 'Goblin', 'clanes', 1, 4, 2, 1, 3, 5, 6, 16, 40, '👺');
+cr('jabali', 'Jabalí de guerra', 'clanes', 2, 7, 4, 2, 5, 14, 7, 9, 130, '🐗', { charge: 1 });
+cr('orco', 'Orco hachero', 'clanes', 3, 8, 5, 4, 7, 22, 4, 6, 280, '🪓', { shots: 10 });
+cr('trol', 'Trol', 'clanes', 4, 13, 8, 8, 14, 75, 5, 3, 900, '🧌', { regen: 1 });
+cr('behemot', 'Behemot', 'clanes', 5, 20, 16, 35, 50, 240, 7, 1, 3000, '🦏', { pierce: 1 }, 2);
+// Neutrales
+cr('rata', 'Rata gigante', 'neutral', 1, 3, 2, 1, 2, 4, 6, 0, 30, '🐀');
+cr('arana', 'Araña gigante', 'neutral', 2, 6, 6, 2, 4, 15, 5, 0, 130, '🕷️');
+cr('serpiente', 'Serpiente', 'neutral', 2, 7, 5, 2, 5, 16, 6, 0, 140, '🐍');
+cr('oso', 'Oso pardo', 'neutral', 3, 9, 9, 4, 8, 35, 5, 0, 300, '🐻');
+cr('escorpion', 'Escorpión gigante', 'neutral', 3, 10, 9, 4, 7, 30, 6, 0, 320, '🦂', { pierce: 1 });
+cr('manticora', 'Mantícora', 'neutral', 4, 14, 12, 10, 16, 70, 8, 0, 1000, '🦁', { fly: 1 });
+cr('dragon_rojo', 'Dragón rojo', 'neutral', 5, 24, 22, 40, 55, 280, 10, 0, 4000, '🐲', { fly: 1 }, 3);
+
+D.ABIL = {
+  fly: 'Vuela', shots: 'Ataque a distancia', double: 'Ataca dos veces', noRetal: 'El enemigo no responde',
+  drain: 'Drena vida', regen: 'Regeneración', resist: 'Resiste 50% de la magia', pierce: 'Ignora 50% de la defensa',
+  retal2: 'Responde dos veces por ronda', charge: 'Carga: +5% daño por casilla recorrida', noPenalty: 'Sin penalización cuerpo a cuerpo',
+};
+D.unitValue = cid => D.CR[cid].gold + 500 * (D.CR[cid].crystal || 0);
+D.CR_BY_TIER = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+for (const c of Object.values(D.CR)) D.CR_BY_TIER[c.tier].push(c.id);
+
+D.creatureTip = function (cid, extra) {
+  const c = D.CR[cid];
+  const ab = Object.keys(D.ABIL).filter(k => c[k]).map(k => k === 'shots' ? `${D.ABIL[k]} (${c.shots} disparos)` : D.ABIL[k]);
+  return `<div class="tipHead">${typeof Art !== 'undefined' ? Art.crImg(cid, 2) : c.emoji}<b>${U.esc(c.name)}</b></div> <span class="muted">Nivel ${c.tier}</span><br>` +
+    `Ataque ${c.att} · Defensa ${c.def} · Daño ${c.min}-${c.max}<br>Vida ${c.hp} · Velocidad ${c.spd}` +
+    (ab.length ? `<br><i>${ab.join(' · ')}</i>` : '') + (extra ? `<br>${extra}` : '');
+};
+
+/* ---------- Facciones ---------- */
+D.FACTIONS = [
+  {
+    id: 'alba', name: 'Alianza del Alba', terrain: 0, color: '#e2bd4f', classes: [['Caballero', 'Caballera'], ['Clérigo', 'Clériga']],
+    creatures: ['lancero', 'ballestero', 'grifo', 'caballero', 'serafin'],
+    special: { name: 'Catedral', desc: 'Los héroes que la visiten ganan +1 Defensa (una vez).', visit: 'def' },
+    names: [['Aldric', 0], ['Isolde', 1], ['Gareth', 0], ['Elena', 1], ['Rowan', 0], ['Brenna', 1], ['Tristán', 0], ['Leonor', 1]],
+  },
+  {
+    id: 'bosque', name: 'Bosque Esmeralda', terrain: 0, color: '#4fb35a', classes: [['Guardabosques', 'Guardabosques'], ['Druida', 'Druida']],
+    creatures: ['hada', 'arquero', 'lobo', 'unicornio', 'dragon_verde'],
+    special: { name: 'Arboleda sagrada', desc: 'Produce +2 de madera y +1 de cristal al día.', income: { wood: 2, crystal: 1 } },
+    names: [['Sylvan', 0], ['Aerin', 1], ['Thalion', 0], ['Lirael', 1], ['Fenwick', 0], ['Nimue', 1], ['Eldrin', 0], ['Yara', 1]],
+  },
+  {
+    id: 'torre', name: 'Torre Arcana', terrain: 3, color: '#6fb7e8', classes: [['Alquimista', 'Alquimista'], ['Mago', 'Maga']],
+    creatures: ['buho', 'golem', 'mago', 'genio', 'tormenta'],
+    special: { name: 'Biblioteca arcana', desc: 'Los héroes que la visiten ganan +1 Inteligencia (una vez).', visit: 'int' },
+    names: [['Merrow', 0], ['Cassia', 1], ['Thorne', 0], ['Vesna', 1], ['Orrin', 0], ['Selene', 1], ['Dorian', 0], ['Ilsa', 1]],
+  },
+  {
+    id: 'necro', name: 'Necrópolis', terrain: 1, color: '#9b7bc8', classes: [['Caballero oscuro', 'Caballera oscura'], ['Nigromante', 'Nigromante']],
+    creatures: ['esqueleto', 'zombi', 'espectro', 'vampiro', 'liche'],
+    special: { name: 'Cripta profunda', desc: '+8 esqueletos cada semana.', growth: { 1: 8 } },
+    names: [['Mordak', 0], ['Morwen', 1], ['Kael', 0], ['Sorrah', 1], ['Draven', 0], ['Nyx', 1], ['Vex', 0], ['Lilith', 1]],
+  },
+  {
+    id: 'abismo', name: 'Abismo', terrain: 5, color: '#e0603a', classes: [['Demonólogo', 'Demonóloga'], ['Brujo', 'Bruja']],
+    creatures: ['diablillo', 'can', 'demonio', 'efrit', 'senor_abismo'],
+    special: { name: 'Portal del abismo', desc: 'Los héroes que lo visiten ganan +1 Potencia (una vez).', visit: 'pow' },
+    names: [['Azrok', 0], ['Zyra', 1], ['Malek', 0], ['Vorna', 1], ['Kragg', 0], ['Belith', 1], ['Xul', 0], ['Ashara', 1]],
+  },
+  {
+    id: 'clanes', name: 'Clanes Salvajes', terrain: 2, color: '#c98a3e', classes: [['Bárbaro', 'Bárbara'], ['Chamán', 'Chamana']],
+    creatures: ['goblin', 'jabali', 'orco', 'trol', 'behemot'],
+    special: { name: 'Arena de sangre', desc: 'Los héroes que la visiten ganan +1 Fuerza (una vez).', visit: 'att' },
+    names: [['Grom', 0], ['Ursa', 1], ['Thrak', 0], ['Kira', 1], ['Brug', 0], ['Sheva', 1], ['Magnus', 0], ['Rokka', 1]],
+  },
+];
+D.FAC_IDX = {};
+D.FACTIONS.forEach((f, i) => { D.FAC_IDX[f.id] = i; });
+
+D.CASTLE_NAMES = ['Roca Alba', 'Valfrío', 'Puertaluz', 'Hondonada', 'Torreón Gris', 'Piedraluna', 'Vado Real', 'Cumbre Ceniza',
+  'Mirador', 'Bastión Rojo', 'Robledal', 'Fuenteclara', 'Peñaoscura', 'Altozano', 'Sombravieja', 'Aguamansa'];
+
+/* ---------- Edificios ---------- */
+D.BUILDINGS = {
+  hall1: { name: 'Salón del pueblo', icon: '🏠', cost: {}, req: [], desc: 'Produce 500 de oro al día.' },
+  hall2: { name: 'Ayuntamiento', icon: '🏛️', cost: { gold: 2500 }, req: ['hall1'], desc: 'Produce 1000 de oro al día.' },
+  hall3: { name: 'Capitolio', icon: '👑', cost: { gold: 5000, crystal: 5 }, req: ['hall2', 'citadel'], desc: 'Produce 2000 de oro al día.' },
+  fort: { name: 'Fuerte', icon: '🧱', cost: { gold: 2000, wood: 10, ore: 10 }, req: [], desc: 'Murallas: los defensores ganan +3 de defensa.' },
+  citadel: { name: 'Ciudadela', icon: '🗼', cost: { gold: 2500, ore: 10 }, req: ['fort'], desc: '+50% de crecimiento semanal y una torre de flechas.' },
+  castle: { name: 'Castillo', icon: '🏯', cost: { gold: 5000, wood: 10, ore: 10 }, req: ['citadel'], desc: '+100% de crecimiento semanal y dos torres de flechas.' },
+  tavern: { name: 'Taberna', icon: '🍺', cost: { gold: 500, wood: 5 }, req: [], desc: 'Permite contratar héroes.' },
+  market: { name: 'Mercado', icon: '⚖️', cost: { gold: 500, wood: 5 }, req: [], desc: 'Permite comprar y vender recursos.' },
+  mage1: { name: 'Gremio de magos I', icon: '📖', cost: { gold: 1500, wood: 5, ore: 5 }, req: [], desc: 'Enseña hechizos de nivel 1 y recarga el maná de los héroes.' },
+  mage2: { name: 'Gremio de magos II', icon: '📗', cost: { gold: 2500, wood: 5, ore: 5, crystal: 4 }, req: ['mage1'], desc: 'Enseña hechizos de nivel 2.' },
+  mage3: { name: 'Gremio de magos III', icon: '📕', cost: { gold: 4000, wood: 5, ore: 5, crystal: 8 }, req: ['mage2'], desc: 'Enseña hechizos de nivel 3.' },
+  dw1: { tier: 1, cost: { gold: 400, wood: 5 }, req: [] },
+  dw2: { tier: 2, cost: { gold: 1000, wood: 5, ore: 5 }, req: ['dw1'] },
+  dw3: { tier: 3, cost: { gold: 1500, wood: 5, ore: 10 }, req: ['dw2', 'fort'] },
+  dw4: { tier: 4, cost: { gold: 3000, wood: 10, ore: 10, crystal: 3 }, req: ['dw3', 'mage1'] },
+  dw5: { tier: 5, cost: { gold: 6000, wood: 15, ore: 15, crystal: 10 }, req: ['dw4', 'citadel'] },
+  special: { special: true, cost: { gold: 2500, wood: 5, ore: 5 }, req: ['fort'] },
+};
+D.BUILD_ORDER = ['hall1', 'hall2', 'hall3', 'fort', 'citadel', 'castle', 'tavern', 'market', 'mage1', 'mage2', 'mage3', 'special', 'dw1', 'dw2', 'dw3', 'dw4', 'dw5'];
+D.bName = function (bid, fac) {
+  const b = D.BUILDINGS[bid];
+  if (b.tier) return 'Vivienda: ' + D.CR[D.FACTIONS[fac].creatures[b.tier - 1]].name;
+  if (b.special) return D.FACTIONS[fac].special.name;
+  return b.name;
+};
+D.bIcon = function (bid, fac) {
+  const b = D.BUILDINGS[bid];
+  if (b.tier) return D.CR[D.FACTIONS[fac].creatures[b.tier - 1]].emoji;
+  if (b.special) return '⭐';
+  return b.icon;
+};
+D.bDesc = function (bid, fac) {
+  const b = D.BUILDINGS[bid];
+  if (b.tier) { const c = D.CR[D.FACTIONS[fac].creatures[b.tier - 1]]; return `Permite reclutar ${c.name.toLowerCase()} (+${c.gr}/semana).`; }
+  if (b.special) return D.FACTIONS[fac].special.desc;
+  return b.desc;
+};
+D.HERO_COST = 2500;
+D.MARKET = { buy: { wood: 250, ore: 250, crystal: 500 }, sell: { wood: 75, ore: 75, crystal: 180 } };
+
+/* ---------- Hechizos ---------- */
+D.SPELLS = {
+  flecha: { name: 'Flecha mágica', lvl: 1, cost: 5, icon: '✨', target: 'enemy', kind: 'dmg', base: 10, per: 10 },
+  furia: { name: 'Furia', lvl: 1, cost: 5, icon: '💢', target: 'ally', kind: 'buff', stat: 'att', amt: 3 },
+  piedra: { name: 'Piel de piedra', lvl: 1, cost: 5, icon: '🧱', target: 'ally', kind: 'buff', stat: 'def', amt: 3 },
+  celeridad: { name: 'Celeridad', lvl: 1, cost: 6, icon: '💨', target: 'ally', kind: 'buff', stat: 'spd', amt: 2 },
+  lentitud: { name: 'Lentitud', lvl: 1, cost: 6, icon: '🐌', target: 'enemy', kind: 'buff', stat: 'spd', amt: -3 },
+  curar: { name: 'Curación', lvl: 2, cost: 7, icon: '💚', target: 'ally', kind: 'heal', base: 15, per: 10 },
+  debilidad: { name: 'Debilidad', lvl: 2, cost: 8, icon: '🥀', target: 'enemy', kind: 'buff', stat: 'att', amt: -4 },
+  rayo: { name: 'Rayo', lvl: 2, cost: 10, icon: '⚡', target: 'enemy', kind: 'dmg', base: 25, per: 20 },
+  bola: { name: 'Bola de fuego', lvl: 2, cost: 12, icon: '🔥', target: 'cell', kind: 'area', base: 15, per: 10 },
+  resurreccion: { name: 'Resurrección', lvl: 3, cost: 15, icon: '🕊️', target: 'ally', kind: 'raise', base: 40, per: 25 },
+  meteoros: { name: 'Lluvia de meteoros', lvl: 3, cost: 16, icon: '☄️', target: 'cell', kind: 'area', base: 25, per: 20 },
+  regreso: { name: 'Regreso', lvl: 3, cost: 15, icon: '🌀', adventure: true },
+};
+D.spellDuration = pow => 1 + Math.max(1, pow);
+D.spellAmount = (sp, pow) => {
+  const s = D.SPELLS[sp];
+  if (s.kind === 'buff') return s.amt + Math.sign(s.amt) * Math.floor(pow / 4);
+  return s.base + s.per * pow;
+};
+D.spellDesc = function (sp, pow) {
+  const s = D.SPELLS[sp];
+  const v = D.spellAmount(sp, pow);
+  const dur = D.spellDuration(pow);
+  switch (s.kind) {
+    case 'dmg': return `Inflige ${v} de daño a una tropa enemiga.`;
+    case 'area': return `Inflige ${v} de daño a todas las tropas en un área de 3×3 (¡también a las tuyas!).`;
+    case 'heal': return `Cura ${v} de vida a la primera criatura de una tropa aliada y elimina efectos negativos.`;
+    case 'raise': return `Devuelve a la vida ${v} puntos de vida de criaturas caídas de una tropa aliada.`;
+    case 'buff': {
+      const nm = { att: 'ataque', def: 'defensa', spd: 'velocidad' }[s.stat];
+      return `${v > 0 ? '+' : ''}${v} de ${nm} a una tropa ${s.target === 'ally' ? 'aliada' : 'enemiga'} durante ${dur} rondas.`;
+    }
+  }
+  if (sp === 'regreso') return 'Teletransporta al héroe a su castillo libre más cercano. Gasta la mitad del movimiento restante.';
+  return '';
+};
+
+/* ---------- Artefactos ---------- */
+D.ARTIFACTS = {
+  espada: { name: 'Espada de centurión', tier: 1, icon: '🗡️', b: { att: 2 } },
+  escudo: { name: 'Escudo de roble', tier: 1, icon: '🛡️', b: { def: 2 } },
+  pergamino: { name: 'Pergamino del erudito', tier: 1, icon: '📜', b: { int: 2 } },
+  varita: { name: 'Varita de saúco', tier: 1, icon: '🪄', b: { pow: 2 } },
+  botas: { name: 'Botas de viajero', tier: 1, icon: '👢', b: { move: 300 } },
+  catalejo: { name: 'Catalejo', tier: 1, icon: '🔭', b: { vision: 3 } },
+  hacha: { name: 'Hacha del titán', tier: 2, icon: '⚔️', b: { att: 4 } },
+  yelmo: { name: 'Yelmo de acero', tier: 2, icon: '⛑️', b: { def: 4 } },
+  tomo: { name: 'Tomo arcano', tier: 2, icon: '📘', b: { int: 4 } },
+  orbe: { name: 'Orbe de tormentas', tier: 2, icon: '🔮', b: { pow: 4 } },
+  bolsa: { name: 'Bolsa sin fondo', tier: 2, icon: '👛', b: { gold: 500 } },
+  anillo: { name: 'Anillo de vitalidad', tier: 2, icon: '💍', b: { hp: 3 } },
+  brujula: { name: 'Brújula del explorador', tier: 2, icon: '🧭', b: { move: 600, vision: 2 } },
+  capa: { name: 'Capa real', tier: 3, icon: '🧥', b: { att: 2, def: 2, int: 2, pow: 2 } },
+  corona: { name: 'Corona del conquistador', tier: 3, icon: '👑', b: { att: 3, def: 3, gold: 1000 } },
+  amuleto: { name: 'Amuleto de celeridad', tier: 3, icon: '📿', b: { speed: 1, move: 300 } },
+  caliz: { name: 'Cáliz eterno', tier: 3, icon: '🏆', b: { int: 3, pow: 3 } },
+  estandarte: { name: 'Estandarte del león', tier: 3, icon: '🚩', b: { hp: 5, def: 2 } },
+};
+D.BONUS_NAME = { att: 'Fuerza', def: 'Defensa', int: 'Inteligencia', pow: 'Potencia', move: 'Movimiento', vision: 'Visión', gold: 'Oro al día', hp: 'Vida de las criaturas', speed: 'Velocidad de las criaturas' };
+D.ART_BY_TIER = { 1: [], 2: [], 3: [] };
+for (const [k, a] of Object.entries(D.ARTIFACTS)) D.ART_BY_TIER[a.tier].push(k);
+D.artTip = function (id) {
+  const a = D.ARTIFACTS[id];
+  const tierName = ['', 'Menor', 'Mayor', 'Reliquia'][a.tier];
+  const bonus = Object.entries(a.b).map(([k, v]) => `+${v} ${D.BONUS_NAME[k]}`).join(', ');
+  return `<div class="tipHead">${typeof Art !== 'undefined' ? Art.artImg(id, 2) : a.icon}<b>${U.esc(a.name)}</b></div> <span class="muted">· ${tierName}</span><br>${bonus}`;
+};
+
+/* ---------- Objetos del mapa ---------- */
+D.MINES = {
+  wood: { name: 'Aserradero', res: 'wood', amt: 2 },
+  ore: { name: 'Cantera', res: 'ore', amt: 2 },
+  crystal: { name: 'Mina de cristal', res: 'crystal', amt: 1 },
+  gold: { name: 'Mina de oro', res: 'gold', amt: 1000 },
+};
+D.SITES = {
+  altar_att: { name: 'Campo de entrenamiento', icon: '⚔️', desc: '+1 Fuerza (una vez por héroe).', stat: 'att' },
+  altar_def: { name: 'Bastión del vigía', icon: '🛡️', desc: '+1 Defensa (una vez por héroe).', stat: 'def' },
+  altar_int: { name: 'Biblioteca perdida', icon: '📚', desc: '+1 Inteligencia (una vez por héroe).', stat: 'int' },
+  altar_pow: { name: 'Círculo de piedras', icon: '🕯️', desc: '+1 Potencia (una vez por héroe).', stat: 'pow' },
+  fountain: { name: 'Fuente mágica', icon: '⛲', desc: 'Restaura todo el maná (una vez al día).' },
+  shrine: { name: 'Santuario', icon: '🏛️', desc: 'Enseña un hechizo.' },
+  stable: { name: 'Establo', icon: '🐎', desc: '+500 de movimiento hoy (una vez al día).' },
+  tower: { name: 'Torre de vigía', icon: '🗼', desc: 'Revela el terreno en un gran radio.' },
+  academy: { name: 'Academia en ruinas', icon: '🎓', desc: '+1000 de experiencia (una vez por héroe).' },
+};
+
+/* ---------- Experiencia ---------- */
+D.XP_TABLE = [0, 0, 1000, 2000, 3200, 4600, 6200, 8000, 10000, 12200, 14700, 17500, 20600];
+D.xpForLevel = function (L) {
+  if (L < D.XP_TABLE.length) return D.XP_TABLE[L];
+  let v = D.XP_TABLE[D.XP_TABLE.length - 1];
+  for (let i = D.XP_TABLE.length; i <= L; i++) v = Math.round(v * 1.2);
+  return v;
+};
+D.LEVEL_WEIGHTS = [{ att: 35, def: 35, int: 15, pow: 15 }, { att: 15, def: 15, int: 35, pow: 35 }];
+
+D.countWord = n => n < 5 ? 'Unos pocos (1-4)' : n < 10 ? 'Varios (5-9)' : n < 20 ? 'Un grupo (10-19)' : n < 50 ? 'Muchos (20-49)' : n < 100 ? 'Una horda (50-99)' : 'Una legión (100+)';
+D.DIFFICULTY = ['Fácil', 'Normal', 'Difícil'];
+D.START_RES = [
+  { gold: 10000, wood: 20, ore: 20, crystal: 8 },
+  { gold: 7500, wood: 15, ore: 15, crystal: 5 },
+  { gold: 5000, wood: 10, ore: 10, crystal: 3 },
+];

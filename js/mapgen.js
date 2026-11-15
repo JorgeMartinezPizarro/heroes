@@ -1,0 +1,277 @@
+'use strict';
+/* Generador procedural de mapas */
+const MapGen = {
+  generate(setup) {
+    const seed = (setup.seed >>> 0) || ((Math.random() * 1e9) | 0);
+    const r = U.seeded(seed);
+    const W = setup.size, H = setup.size, N = W * H;
+    const g = {
+      version: 1, seed, w: W, h: H,
+      terrain: new Array(N).fill(0), obst: new Array(N).fill(0), road: new Array(N).fill(0),
+      objects: [], heroes: [], players: [], day: 1, cur: 0, nextId: 1,
+      settings: { difficulty: setup.difficulty }, over: false,
+    };
+    const I = (x, y) => y * W + x;
+    const inb = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+    const np = setup.players.length;
+
+    /* 1. Posiciones de castillos */
+    const cs = [];
+    const cx = (W - 1) / 2, cy = (H - 1) / 2, rad = W * 0.36;
+    const a0 = r() * Math.PI * 2;
+    for (let i = 0; i < np; i++) {
+      const ang = a0 + i * Math.PI * 2 / np + (r() - 0.5) * 0.25;
+      cs.push({
+        x: Math.round(U.clamp(cx + Math.cos(ang) * rad, 4, W - 5)),
+        y: Math.round(U.clamp(cy + Math.sin(ang) * rad, 4, H - 5)),
+        fac: setup.players[i].fac, owner: i,
+      });
+    }
+    const nNeutral = W <= 36 ? 1 : W <= 48 ? 2 : 3;
+    for (let t = 0; t < 800 && cs.length < np + nNeutral; t++) {
+      const ang = r() * Math.PI * 2, rr = W * (0.05 + r() * 0.24);
+      const x = Math.round(U.clamp(cx + Math.cos(ang) * rr, 5, W - 6));
+      const y = Math.round(U.clamp(cy + Math.sin(ang) * rr, 5, H - 6));
+      if (cs.every(c => U.dist(c.x, c.y, x, y) >= W * 0.24)) cs.push({ x, y, fac: U.ri(0, 5, r), owner: -1 });
+    }
+    const castleDist = (x, y) => Math.min(...cs.map(c => U.cheb(c.x, c.y, x, y)));
+    const playerDist = (x, y) => Math.min(...cs.filter(c => c.owner >= 0).map(c => U.dist(c.x, c.y, x, y)));
+
+    /* 2. Terreno: Voronoi deformado con ruido */
+    const seeds = cs.map(c => ({ x: c.x, y: c.y, t: D.FACTIONS[c.fac].terrain, w: 0.8 }));
+    const nExtra = Math.round(N / 150);
+    for (let i = 0; i < nExtra; i++) seeds.push({ x: r() * W, y: r() * H, t: U.weighted([3, 3, 2, 1.5, 3, 1.5], r), w: 1 });
+    const nx = U.noise(W, H, 7, r), ny = U.noise(W, H, 7, r);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = I(x, y);
+      const wx = x + (nx[i] - 0.5) * 10, wy = y + (ny[i] - 0.5) * 10;
+      let best = 1e9, bt = 0;
+      for (const s of seeds) {
+        const d = Math.hypot(s.x - wx, s.y - wy) * s.w;
+        if (d < best) { best = d; bt = s.t; }
+      }
+      g.terrain[i] = bt;
+    }
+    for (const c of cs) for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const x = c.x + dx, y = c.y + dy;
+      if (inb(x, y) && dx * dx + dy * dy <= 16) g.terrain[I(x, y)] = D.FACTIONS[c.fac].terrain;
+    }
+
+    /* 3. Lagos */
+    const wn = U.noise(W, H, 8, r);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (wn[I(x, y)] > 0.69 && castleDist(x, y) > 7) g.terrain[I(x, y)] = D.WATER;
+    }
+
+    /* 4. Obstáculos: bosques y montañas */
+    const on = U.noise(W, H, 3.5, r), on2 = U.noise(W, H, 6, r), rn = U.noise(W, H, 5, r);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = I(x, y);
+      if (g.terrain[i] === D.WATER) continue;
+      if (x === 0 || y === 0 || x === W - 1 || y === H - 1) { g.obst[i] = 2; continue; }
+      if (castleDist(x, y) <= 3) continue;
+      const v = on[i] * 0.7 + on2[i] * 0.3 + (r() - 0.5) * 0.14;
+      if (v > 0.56) g.obst[i] = rn[i] > 0.6 ? 2 : 1;
+    }
+
+    /* 5. Caminos entre castillos */
+    const roadPath = (a, b) => {
+      const dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
+      const hp = new Heap(); const s = I(a.x, a.y), t = I(b.x, b.y);
+      dist[s] = 0; hp.push(s, 0);
+      while (hp.size) {
+        const [u, du] = hp.pop();
+        if (u === t) break;
+        if (du > dist[u]) continue;
+        const ux = u % W, uy = (u / W) | 0;
+        for (const [dx, dy] of U.DIRS8) {
+          const vx = ux + dx, vy = uy + dy;
+          if (vx < 1 || vy < 1 || vx > W - 2 || vy > H - 2) continue;
+          const v = I(vx, vy);
+          let c = g.road[v] ? 0.4 : 1 + (D.TERRAIN[g.terrain[v]].cost - 100) / 100;
+          if (g.terrain[v] === D.WATER) c = 25; else if (g.obst[v]) c += 5;
+          c *= (dx && dy) ? 1.45 : 1;
+          c += r() * 0.3;
+          if (du + c < dist[v]) { dist[v] = du + c; prev[v] = u; hp.push(v, du + c); }
+        }
+      }
+      let u = t;
+      while (u >= 0) {
+        g.road[u] = 1; g.obst[u] = 0;
+        if (g.terrain[u] === D.WATER) g.terrain[u] = 1;
+        u = prev[u];
+      }
+    };
+    // Árbol de expansión mínima + conexiones extra
+    const inTree = [0], edges = [];
+    while (inTree.length < cs.length) {
+      let best = null;
+      for (const a of inTree) for (let b = 0; b < cs.length; b++) {
+        if (inTree.includes(b)) continue;
+        const d = U.dist(cs[a].x, cs[a].y, cs[b].x, cs[b].y);
+        if (!best || d < best.d) best = { a, b, d };
+      }
+      inTree.push(best.b); edges.push([best.a, best.b]);
+    }
+    if (cs.length >= 4) {
+      const extra = U.ri(1, 2, r);
+      for (let k = 0; k < extra; k++) {
+        const a = U.ri(0, cs.length - 1, r), b = U.ri(0, cs.length - 1, r);
+        if (a !== b && !edges.some(e => (e[0] === a && e[1] === b) || (e[0] === b && e[1] === a))) edges.push([a, b]);
+      }
+    }
+    for (const [a, b] of edges) roadPath(cs[a], cs[b]);
+
+    for (const c of cs) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const x = c.x + dx, y = c.y + dy;
+      if (inb(x, y)) { g.obst[I(x, y)] = 0; if (g.terrain[I(x, y)] === D.WATER) g.terrain[I(x, y)] = D.FACTIONS[c.fac].terrain; }
+    }
+
+    /* 6. Conectividad: se rellenan las bolsas inaccesibles */
+    const pass = i => g.terrain[i] !== D.WATER && !g.obst[i];
+    const seen = new Uint8Array(N);
+    const q = [I(cs[0].x, cs[0].y)]; seen[q[0]] = 1;
+    while (q.length) {
+      const u = q.pop(); const ux = u % W, uy = (u / W) | 0;
+      for (const [dx, dy] of U.DIRS8) {
+        const vx = ux + dx, vy = uy + dy; if (!inb(vx, vy)) continue;
+        const v = I(vx, vy);
+        if (!seen[v] && pass(v)) { seen[v] = 1; q.push(v); }
+      }
+    }
+    for (let i = 0; i < N; i++) if (pass(i) && !seen[i]) g.obst[i] = 1;
+
+    /* 7. Objetos */
+    const occ = new Uint8Array(N);
+    const add = o => { o.id = g.nextId++; g.objects.push(o); occ[I(o.x, o.y)] = 1; return o; };
+    const names = U.shuffle(D.CASTLE_NAMES.slice(), r);
+    const guildSpells = () => {
+      const by = l => Object.keys(D.SPELLS).filter(s => D.SPELLS[s].lvl === l);
+      return { 1: U.shuffle(by(1), r).slice(0, 3), 2: U.shuffle(by(2), r).slice(0, 2), 3: U.shuffle(by(3), r).slice(0, 2) };
+    };
+    cs.forEach((c, k) => {
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (inb(c.x + dx, c.y + dy)) occ[I(c.x + dx, c.y + dy)] = 2;
+      g.road[I(c.x, c.y)] = 1;
+      const o = add({
+        type: 'castle', x: c.x, y: c.y, fac: c.fac, owner: c.owner, name: names[k % names.length],
+        built: { hall1: 1, tavern: 1, dw1: 1, dw2: 1 }, avail: [0, 0, 0, 0, 0],
+        garrison: new Array(7).fill(null), guild: guildSpells(), builtToday: false, visited: {},
+      });
+      if (c.owner < 0) {
+        o.built.fort = 1; o.built.dw3 = 1;
+        const cr = D.FACTIONS[c.fac].creatures;
+        o.garrison[0] = { cid: cr[0], n: U.ri(16, 28, r) };
+        o.garrison[1] = { cid: cr[1], n: U.ri(8, 14, r) };
+        o.garrison[2] = { cid: cr[2], n: U.ri(4, 7, r) };
+        if (W >= 48) o.garrison[3] = { cid: cr[0], n: U.ri(10, 20, r) };
+      }
+    });
+
+    const freeAt = (x, y) => {
+      if (x < 1 || y < 1 || x > W - 2 || y > H - 2) return false;
+      const i = I(x, y);
+      if (!pass(i) || occ[i] || g.road[i]) return false;
+      for (const [dx, dy] of U.DIRS8) { const j = I(x + dx, y + dy); if (pass(j) && !occ[j]) return true; }
+      return false;
+    };
+    const spot = (x0, y0, rmin, rmax, extra) => {
+      for (let t = 0; t < 100; t++) {
+        const ang = r() * Math.PI * 2, d = rmin + r() * (rmax - rmin);
+        const x = Math.round(x0 + Math.cos(ang) * d), y = Math.round(y0 + Math.sin(ang) * d);
+        if (freeAt(x, y) && (!extra || extra(x, y))) return { x, y };
+      }
+      return null;
+    };
+    const anySpot = extra => {
+      for (let t = 0; t < 500; t++) {
+        const x = U.ri(1, W - 2, r), y = U.ri(1, H - 2, r);
+        if (freeAt(x, y) && (!extra || extra(x, y))) return { x, y };
+      }
+      return null;
+    };
+    const LV = { 1: [600, 1200], 2: [1800, 3200], 3: [4500, 7500], 4: [10000, 16000], 5: [20000, 30000] };
+    const TIERS = { 1: [1, 1, 2], 2: [1, 2, 2, 3], 3: [2, 3, 3, 4], 4: [3, 4, 4, 5], 5: [4, 5, 5] };
+    const monster = (x, y, level) => {
+      level = U.clamp(level, 1, 5);
+      const tier = U.pick(TIERS[level], r);
+      const cid = U.pick(D.CR_BY_TIER[tier], r);
+      const [a, b] = LV[level];
+      const n = Math.max(1, Math.round((a + r() * (b - a)) / D.unitValue(cid)));
+      return add({ type: 'monster', x, y, cid, n });
+    };
+    const levelAt = (x, y) => { const d = playerDist(x, y); return d < 9 ? 1 : d < 14 ? 2 : d < 20 ? 3 : 4; };
+    const guard = (o, level) => {
+      for (const [dx, dy] of U.shuffle(U.DIRS8.slice(), r)) {
+        const x = o.x + dx, y = o.y + dy;
+        if (freeAt(x, y) && castleDist(x, y) >= 4) return monster(x, y, level);
+      }
+      return null;
+    };
+    const resAmt = res => res === 'gold' ? U.ri(5, 10, r) * 100 : res === 'crystal' ? U.ri(2, 4, r) : U.ri(4, 8, r);
+    const A = N / 2304;
+    const far = (x, y) => castleDist(x, y) >= 4;
+    const place = (count, mk, extra) => { for (let i = 0; i < count; i++) { const s = anySpot(extra || far); if (s) mk(s.x, s.y); } };
+
+    // Alrededor de cada castillo de jugador
+    for (const c of cs.filter(c => c.owner >= 0)) {
+      for (const kind of ['wood', 'ore']) {
+        const s = spot(c.x, c.y, 4, 7) || spot(c.x, c.y, 3, 10);
+        if (s) add({ type: 'mine', kind, owner: -1, x: s.x, y: s.y });
+      }
+      for (let k = 0; k < 4; k++) {
+        const s = spot(c.x, c.y, 3, 8);
+        if (s) { const res = U.pick(['gold', 'wood', 'ore', 'wood', 'ore', 'crystal'], r); add({ type: 'res', res, amt: resAmt(res), x: s.x, y: s.y }); }
+      }
+      const s = spot(c.x, c.y, 6, 10, (x, y) => castleDist(x, y) >= 5);
+      if (s) guard(add({ type: 'chest', x: s.x, y: s.y }), 1);
+    }
+    // Repartidos por el mapa
+    place(np, (x, y) => guard(add({ type: 'mine', kind: 'gold', owner: -1, x, y }), Math.max(2, levelAt(x, y))), (x, y) => playerDist(x, y) >= 9 && far(x, y));
+    place(np, (x, y) => guard(add({ type: 'mine', kind: 'crystal', owner: -1, x, y }), Math.max(2, levelAt(x, y))), (x, y) => playerDist(x, y) >= 8 && far(x, y));
+    place(Math.round(2 * A), (x, y) => guard(add({ type: 'mine', kind: U.pick(['wood', 'ore'], r), owner: -1, x, y }), levelAt(x, y)));
+    place(Math.round(28 * A), (x, y) => { const res = U.pick(['gold', 'gold', 'wood', 'ore', 'crystal'], r); add({ type: 'res', res, amt: resAmt(res), x, y }); });
+    place(Math.round(6 * A), (x, y) => add({ type: 'urn', x, y }));
+    place(Math.round(8 * A), (x, y) => { const o = add({ type: 'chest', x, y }); if (r() < 0.5) guard(o, levelAt(x, y)); });
+    place(Math.round(5 * A), (x, y) => { const o = add({ type: 'art', art: U.pick(D.ART_BY_TIER[1], r), x, y }); if (r() < 0.5) guard(o, Math.max(1, levelAt(x, y))); });
+    place(Math.round(4 * A), (x, y) => guard(add({ type: 'art', art: U.pick(D.ART_BY_TIER[2], r), x, y }), Math.max(2, levelAt(x, y)) + (r() < 0.3 ? 1 : 0)));
+    place(Math.max(1, Math.round(2 * A)), (x, y) => guard(add({ type: 'art', art: U.pick(D.ART_BY_TIER[3], r), x, y }), U.ri(4, 5, r)), (x, y) => playerDist(x, y) >= 10 && far(x, y));
+    for (const st of ['att', 'def', 'int', 'pow']) {
+      place(Math.max(1, Math.round(A)), (x, y) => { const o = add({ type: 'site', kind: 'altar_' + st, x, y, visited: {} }); if (r() < 0.5) guard(o, Math.max(2, levelAt(x, y))); });
+    }
+    place(Math.round(2 * A), (x, y) => add({ type: 'site', kind: 'fountain', x, y, visited: {} }));
+    place(Math.round(3 * A), (x, y) => {
+      const lvl = 1 + U.weighted([5, 3, 2], r);
+      const spells = Object.keys(D.SPELLS).filter(s => D.SPELLS[s].lvl === lvl);
+      const o = add({ type: 'site', kind: 'shrine', spell: U.pick(spells, r), x, y, visited: {} });
+      if (lvl > 1 || r() < 0.4) guard(o, lvl + 1);
+    });
+    place(Math.round(2 * A), (x, y) => add({ type: 'site', kind: 'stable', x, y, visited: {} }));
+    place(Math.round(2 * A), (x, y) => add({ type: 'site', kind: 'tower', x, y, visited: {} }));
+    place(Math.max(1, Math.round(2 * A)), (x, y) => guard(add({ type: 'site', kind: 'academy', x, y, visited: {} }), Math.max(2, levelAt(x, y))));
+    place(Math.round(3 * A), (x, y) => {
+      const tier = U.ri(1, 3, r);
+      const cid = U.pick(D.CR_BY_TIER[tier], r);
+      const o = add({ type: 'dwelling', cid, avail: { 1: 12, 2: 7, 3: 4 }[tier], x, y });
+      guard(o, tier);
+    });
+    // Monstruos errantes sobre los caminos
+    const roadTiles = [];
+    for (let i = 0; i < N; i++) {
+      const x = i % W, y = (i / W) | 0;
+      if (g.road[i] && !occ[i] && castleDist(x, y) >= 6) roadTiles.push(i);
+    }
+    U.shuffle(roadTiles, r);
+    const placedRoad = [];
+    const nRoad = Math.round(7 * A);
+    for (const i of roadTiles) {
+      if (placedRoad.length >= nRoad) break;
+      const x = i % W, y = (i / W) | 0;
+      if (placedRoad.some(p => U.cheb(p.x, p.y, x, y) < 6)) continue;
+      placedRoad.push(monster(x, y, levelAt(x, y) + (r() < 0.3 ? 1 : 0)));
+    }
+    place(Math.round(9 * A), (x, y) => monster(x, y, levelAt(x, y)), (x, y) => castleDist(x, y) >= 5);
+
+    g.castlePos = cs;
+    return g;
+  },
+};

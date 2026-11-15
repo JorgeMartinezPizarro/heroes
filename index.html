@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reinos y Héroes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Tiny5&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" class="hidden">
+  <div id="topbar">
+    <div id="resBar"></div>
+    <div id="dateBar"></div>
+    <div class="spacer"></div>
+    <button id="btnSave" data-tip="Guardar partida (localStorage)"><i data-icon="ui_save"></i>Guardar</button>
+    <button id="btnLoad" data-tip="Cargar la partida guardada"><i data-icon="ui_load"></i>Cargar</button>
+    <button id="btnMenu" data-tip="Volver al menú principal"><i data-icon="ui_menu"></i>Menú</button>
+  </div>
+  <div id="main">
+    <div id="mapWrap">
+      <canvas id="map"></canvas>
+      <div id="feed"></div>
+      <div id="aiBanner" class="hidden"></div>
+    </div>
+    <div id="side">
+      <canvas id="minimap" width="270" height="270"></canvas>
+      <div id="selPanel" class="panel"></div>
+      <div class="sideBtns">
+        <button id="btnHero" data-tip="Ficha del héroe (H)"><i data-icon="art_pergamino"></i>Héroe</button>
+        <button id="btnSpells" data-tip="Libro de hechizos de aventura (B)"><i data-icon="ui_book"></i>Hechizos</button>
+        <button id="btnNext" data-tip="Siguiente héroe con movimiento (N)"><i data-icon="ui_next"></i>Siguiente</button>
+        <button id="btnMove" data-tip="Seguir la ruta marcada (Espacio)"><i data-icon="ui_move"></i>Mover</button>
+      </div>
+      <div class="panel listPanel">
+        <div class="listTitle">Héroes</div>
+        <div id="heroList"></div>
+        <div class="listTitle">Castillos</div>
+        <div id="castleList"></div>
+      </div>
+      <button id="btnEnd" class="primary big" data-tip="Terminar el turno (E)"><i data-icon="ui_end"></i>Fin de turno</button>
+    </div>
+  </div>
+</div>
+
+<div id="menu" class="screen"></div>
+
+<div id="combat" class="hidden">
+  <div class="cbTop"><div id="cbTitle"></div><div id="cbQueue"></div></div>
+  <div class="cbMain">
+    <div class="cbSide" id="cbLeft"></div>
+    <div class="cbCanvasWrap"><canvas id="cbCanvas"></canvas><div id="cbHint"></div></div>
+    <div class="cbSide" id="cbRight"></div>
+  </div>
+  <div class="cbBottom">
+    <div id="cbLog"></div>
+    <div class="cbButtons">
+      <button id="cbSpell" data-tip="Lanzar un hechizo (una vez por ronda)"><i data-icon="ui_book"></i>Hechizo</button>
+      <button id="cbWait" data-tip="Actuar al final de la ronda (W)"><i data-icon="ui_end"></i>Esperar</button>
+      <button id="cbDefend" data-tip="+30% defensa hasta su próximo turno (D)"><i data-icon="stat_def"></i>Defender</button>
+      <button id="cbAuto" data-tip="Deja que la IA termine el combate (A)"><i data-icon="ui_auto"></i>Auto</button>
+      <button id="cbRetreat" data-tip="Huir: pierdes el ejército, el héroe vuelve a la taberna"><i data-icon="ui_retreat"></i>Huir</button>
+    </div>
+  </div>
+  <div id="cbSpellList" class="hidden"></div>
+</div>
+
+<div id="modals"></div>
+<div id="tooltip" class="hidden"></div>
+
+<script src="js/util.js"></script>
+<script src="js/data.js"></script>
+<script src="js/sprites.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/art.js"></script>
+<script src="js/mapgen.js"></script>
+<script src="js/game.js"></script>
+<script src="js/render.js"></script>
+<script src="js/combat.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

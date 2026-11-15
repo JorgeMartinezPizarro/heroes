@@ -1,0 +1,911 @@
+'use strict';
+/* Interfaz de usuario: paneles, ventanas modales, menús y entrada */
+const UI = {
+  sel: null,
+  path: null,
+  pathKey: null,
+  prefs: { grid: false, cbFast: false },
+  modalStack: [],
+  inMenu: true,
+
+  init() {
+    try { Object.assign(this.prefs, JSON.parse(localStorage.getItem('ryh_prefs') || '{}')); } catch (e) { /* sin preferencias */ }
+    const $ = id => document.getElementById(id);
+    this.el = {
+      app: $('app'), menu: $('menu'), res: $('resBar'), date: $('dateBar'), sel: $('selPanel'),
+      heroList: $('heroList'), castleList: $('castleList'), feed: $('feed'), ai: $('aiBanner'),
+      tip: $('tooltip'), modals: $('modals'), map: $('map'), mini: $('minimap'), combat: $('combat'),
+    };
+    $('btnEnd').onclick = () => this.endTurn();
+    $('btnNext').onclick = () => this.nextHero();
+    $('btnHero').onclick = () => { const h = this.selHero(); if (h && this.canAct()) this.openHero(h); };
+    $('btnSpells').onclick = () => { const h = this.selHero(); if (h && this.canAct()) this.spellbook(h); };
+    $('btnMove').onclick = () => this.doMove();
+    $('btnSave').onclick = () => { if (this.canAct()) this.save('manual'); };
+    $('btnLoad').onclick = async () => {
+      if (!this.canAct()) return;
+      if (!localStorage.getItem('ryh_manual')) return this.msg('Cargar', 'No hay ninguna partida guardada.');
+      const r = await this.msg('Cargar partida', 'Se perderá el progreso no guardado. ¿Continuar?', ['Cargar', 'Cancelar']);
+      if (r === 0) this.load('manual');
+    };
+    $('btnMenu').onclick = () => this.showMenu();
+    this.el.heroList.onclick = e => {
+      const r = e.target.closest('[data-hero]');
+      if (!r) return;
+      const h = Game.hero(+r.dataset.hero);
+      if (!h) return;
+      if (this.selHero() === h && this.canAct()) { this.openHero(h); return; }
+      this.select('hero', h.id); R.centerOn(h.x, h.y);
+    };
+    this.el.castleList.onclick = e => {
+      const r = e.target.closest('[data-castle]');
+      if (!r) return;
+      const c = Game.obj(+r.dataset.castle);
+      if (!c) return;
+      R.centerOn(c.x, c.y);
+      if (this.canAct()) this.openCastle(c);
+    };
+    this.el.sel.onclick = e => {
+      const a = e.target.closest('[data-act]');
+      if (!a || !this.canAct()) return;
+      const h = this.selHero();
+      if (a.dataset.act === 'hero' && h) this.openHero(h);
+    };
+    this.icons(document);
+    this.bindMap();
+    this.bindTooltips();
+    this.bindKeys();
+    this.showMenu();
+  },
+  /* Sustituye los marcadores <i data-icon> por sprites pixel art */
+  icons(root) {
+    root.querySelectorAll('i[data-icon]').forEach(el => { el.outerHTML = Art.uiImg(el.dataset.icon, 2); });
+  },
+  savePrefs() { try { localStorage.setItem('ryh_prefs', JSON.stringify(this.prefs)); } catch (e) { /* ignorar */ } },
+
+  /* ---------- Estado ---------- */
+  modalOpen() { return this.modalStack.length > 0; },
+  combatOpen() { return !this.el.combat.classList.contains('hidden'); },
+  canAct() {
+    return G && !G.over && !this.inMenu && !Game.busy && !Game.aiTurn && Game.cur().type === 'human' && !this.modalOpen() && !this.combatOpen();
+  },
+  viewerP() { return G && G.players[Game.viewer]; },
+  selHero() {
+    if (!G || !this.sel || this.sel.type !== 'hero') return null;
+    const h = Game.hero(this.sel.id);
+    return h && h.owner === Game.viewer ? h : null;
+  },
+  select(type, id) {
+    this.sel = { type, id };
+    this.path = null; this.pathKey = null;
+    const h = this.selHero();
+    if (h && h.dest) {
+      this.path = Game.pathTo(h, h.dest.x, h.dest.y);
+      this.pathKey = h.dest.key || (h.dest.x + ',' + h.dest.y);
+      if (!this.path) h.dest = null;
+    }
+    this.refresh();
+  },
+  clearPath() {
+    const h = this.selHero();
+    if (h) h.dest = null;
+    this.path = null; this.pathKey = null; R.dirty = true; this.renderSide();
+  },
+  onHeroGone(h) {
+    if (this.sel && this.sel.type === 'hero' && this.sel.id === h.id) { this.sel = null; this.path = null; }
+  },
+
+  /* ---------- Paneles ---------- */
+  refresh() {
+    if (!G || this.inMenu) return;
+    this.renderTop();
+    this.renderSide();
+    R.dirty = true;
+  },
+  renderTop() {
+    const p = this.viewerP();
+    if (!p) return;
+    const inc = Game.income(p.idx);
+    this.el.res.innerHTML = D.RES.map(k =>
+      `<span class="res" data-tip="${D.RES_NAME[k]}: +${U.fmt(inc[k])} al día">${Art.resImg(k, 2)}${U.fmt(p.res[k])}</span>`).join('');
+    this.el.date.innerHTML = `<span class="pdot" style="background:${p.color}"></span>${U.esc(p.name)} · ${Game.dateStr()}`;
+  },
+  heroCard(h) {
+    const max = Game.maxMove(h), mm = Game.maxMana(h);
+    const stats = ['att', 'def', 'int', 'pow'].map(k => {
+      const b = Game.bonus(h)[k];
+      return `<span data-tip="<b>${D.STAT_NAME[k]}</b>: ${h[k]}${b ? ` (+${b} artefactos)` : ''}<br>${D.STAT_DESC[k]}">${Art.statImg(k, 2)} ${Game.stat(h, k)}</span>`;
+    }).join('');
+    return `<div class="heroCard">
+      <div class="hcTop"><div class="portrait" style="border-color:${Game.ownerColor(h.owner)}">${Art.ptImg(h, 3)}</div>
+        <div class="hcName"><div class="hName">${U.esc(h.name)}</div><div class="muted">${Game.heroClass(h)} · Nivel ${h.level}</div></div>
+        <button class="mini" data-act="hero" data-tip="Ficha del héroe">${Art.uiImg('art_pergamino', 2)}</button></div>
+      <div class="stats4">${stats}</div>
+      <div class="bar mana"><div style="width:${mm ? Math.min(100, h.mana / mm * 100) : 0}%"></div><span>Maná ${h.mana}/${mm}</span></div>
+      <div class="bar move"><div style="width:${Math.min(100, h.move / max * 100)}%"></div><span>Movimiento ${h.move}/${max}</span></div>
+      <div class="miniArmy">${h.army.map(s => s ? `<div class="mslot" data-tip="${U.esc(D.creatureTip(s.cid))}">${Art.crImg(s.cid, 2)}<span class="n">${s.n}</span></div>` : '<div class="mslot empty"></div>').join('')}</div>
+    </div>`;
+  },
+  renderSide() {
+    if (!G) return;
+    const p = this.viewerP();
+    const h = this.selHero();
+    if (h) this.el.sel.innerHTML = this.heroCard(h);
+    else this.el.sel.innerHTML = '<div class="muted center">Selecciona un héroe o un castillo.</div>';
+    const heroes = Game.heroesOf(p.idx);
+    this.el.heroList.innerHTML = heroes.map(x => `<div class="hRow ${h === x ? 'sel' : ''}" data-hero="${x.id}">${Art.ptImg(x, 1, "rowPt")}<span class="nm">${U.esc(x.name)} <small class="muted">Nv ${x.level}</small></span><span class="mv"><i style="width:${Math.min(100, x.move / Game.maxMove(x) * 100)}%"></i></span></div>`).join('') || '<div class="muted">Sin héroes</div>';
+    const cs = Game.castlesOf(p.idx);
+    this.el.castleList.innerHTML = cs.map(c => {
+      const av = c.avail.reduce((a, b) => a + b, 0);
+      return `<div class="cRow" data-castle="${c.id}">${Art.img(Art.castle(c.fac, c.owner), 1, "cIcon")}<span class="nm">${U.esc(c.name)}</span>${!c.builtToday ? `<span data-tip="Puedes construir hoy">${Art.uiImg('ui_hammer', 2)}</span>` : ''}${av ? `<span class="muted" data-tip="Criaturas disponibles para reclutar">${Art.uiImg('ui_people', 1)}${av}</span>` : ''}</div>`;
+    }).join('') || '<div class="muted">Sin castillos</div>';
+    const act = this.canAct();
+    document.getElementById('btnMove').disabled = !act || !this.path || !h;
+    document.getElementById('btnEnd').disabled = !act;
+    document.getElementById('btnHero').disabled = !act || !h;
+    document.getElementById('btnSpells').disabled = !act || !h;
+    document.getElementById('btnNext').disabled = !act;
+  },
+  feed(text) {
+    if (!this.el) return;
+    const d = document.createElement('div');
+    d.className = 'feedItem';
+    d.textContent = text;
+    this.el.feed.appendChild(d);
+    while (this.el.feed.children.length > 6) this.el.feed.firstChild.remove();
+    setTimeout(() => d.classList.add('fade'), 6000);
+    setTimeout(() => d.remove(), 7000);
+  },
+
+  /* ---------- Entrada en el mapa ---------- */
+  bindMap() {
+    const cv = this.el.map;
+    let down = null;
+    cv.addEventListener('mousedown', e => {
+      if (e.button === 0 || e.button === 1) down = { x: e.clientX, y: e.clientY, cx: R.cam.x, cy: R.cam.y, drag: false, button: e.button };
+    });
+    window.addEventListener('mousemove', e => {
+      if (!down) return;
+      const dx = e.clientX - down.x, dy = e.clientY - down.y;
+      if (!down.drag && Math.hypot(dx, dy) > 6) down.drag = true;
+      if (down.drag) { R.cam.x = down.cx - dx; R.cam.y = down.cy - dy; R.clampCam(); R.dirty = true; }
+    });
+    window.addEventListener('mouseup', e => {
+      if (down && !down.drag && down.button === 0 && e.target === cv && G) {
+        const r = cv.getBoundingClientRect();
+        const t = R.screenToTile(e.clientX - r.left, e.clientY - r.top);
+        this.onMapClick(t.x, t.y);
+      }
+      down = null;
+    });
+    cv.addEventListener('mousemove', e => {
+      if (!G || this.inMenu) return;
+      const r = cv.getBoundingClientRect();
+      const t = R.screenToTile(e.clientX - r.left, e.clientY - r.top);
+      if (!R.hover || R.hover.x !== t.x || R.hover.y !== t.y) { R.hover = t; R.dirty = true; }
+      const html = (down && down.drag) ? null : this.mapTip(t.x, t.y);
+      if (html) this.showTip(html, e.clientX, e.clientY, 'map'); else this.hideTip('map');
+    });
+    cv.addEventListener('mouseleave', () => { R.hover = null; R.dirty = true; this.hideTip('map'); });
+    cv.addEventListener('contextmenu', e => { e.preventDefault(); this.clearPath(); });
+    cv.addEventListener('wheel', e => { e.preventDefault(); R.pan(e.deltaX || (e.shiftKey ? e.deltaY : 0), e.shiftKey ? 0 : e.deltaY); }, { passive: false });
+    const mini = this.el.mini;
+    let mdown = false;
+    const miniGo = e => {
+      if (!G) return;
+      const r = mini.getBoundingClientRect();
+      const s = r.width / Math.max(G.w, G.h);
+      R.centerOn(Math.floor((e.clientX - r.left) / s), Math.floor((e.clientY - r.top) / s));
+    };
+    mini.addEventListener('mousedown', e => { mdown = true; miniGo(e); });
+    window.addEventListener('mousemove', e => { if (mdown) miniGo(e); });
+    window.addEventListener('mouseup', () => { mdown = false; });
+  },
+  async onMapClick(tx, ty) {
+    if (!this.canAct() || !Game.inb(tx, ty)) return;
+    const p = Game.cur();
+    if (!Game.explored(p.idx, tx, ty)) return;
+    const hh = Game.heroAt(tx, ty), o = Game.objAt(tx, ty);
+    const sel = this.selHero();
+    if (hh && hh.owner === p.idx) {
+      if (sel === hh) {
+        if (o && o.type === 'castle') this.openCastle(o); else this.openHero(hh);
+        return;
+      }
+      if (sel && U.cheb(sel.x, sel.y, hh.x, hh.y) === 1) { await this.exchange(sel, hh); this.refresh(); return; }
+      this.select('hero', hh.id);
+      return;
+    }
+    if (o && o.type === 'castle' && o.owner === p.idx && !hh && (!sel || (sel.x === o.x && sel.y === o.y))) {
+      this.openCastle(o);
+      return;
+    }
+    if (!sel) return;
+    const key = tx + ',' + ty;
+    if (this.path && this.pathKey === key) { this.doMove(); return; }
+    const steps = Game.pathTo(sel, tx, ty);
+    if (!steps) { this.path = null; this.pathKey = null; sel.dest = null; this.feed('No hay camino hasta allí.'); R.dirty = true; this.renderSide(); return; }
+    this.path = steps; this.pathKey = key;
+    sel.dest = { x: tx, y: ty };
+    R.dirty = true; this.renderSide();
+  },
+  async doMove() {
+    const h = this.selHero();
+    if (!h || !this.path || !this.canAct()) return;
+    const steps = this.path;
+    this.path = null;
+    if (!steps.length || (steps[0].cost > h.move && !(steps[0].cost === 0 && h.move > 0))) {
+      this.path = steps;
+      this.feed('No te queda movimiento suficiente hoy.');
+      return;
+    }
+    await Game.moveHero(h, steps);
+    if (G.heroes.includes(h) && h.dest) {
+      this.path = Game.pathTo(h, h.dest.x, h.dest.y);
+      if (!this.path) h.dest = null;
+    } else this.pathKey = null;
+    this.refresh();
+  },
+  nextHero() {
+    if (!G) return;
+    const hs = Game.heroesOf(Game.viewer);
+    if (!hs.length) return;
+    const cur = this.selHero();
+    const i = cur ? hs.indexOf(cur) : -1;
+    for (let k = 1; k <= hs.length; k++) {
+      const h = hs[(i + k) % hs.length];
+      if (h.move > 0 || k === hs.length) { this.select('hero', h.id); R.centerOn(h.x, h.y); return; }
+    }
+  },
+  async endTurn() {
+    if (!this.canAct()) return;
+    this.path = null; this.pathKey = null;
+    this.hideTip('map');
+    await Game.endTurn();
+  },
+  bindKeys() {
+    document.addEventListener('keydown', e => {
+      if (this.inMenu || !G) return;
+      if (this.modalOpen()) {
+        if (e.key === 'Escape') { const m = this.modalStack[this.modalStack.length - 1]; if (m.closable) m.close(); }
+        return;
+      }
+      if (this.combatOpen()) return;
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      const k = e.key;
+      const step = R.TS * 3;
+      if (k === 'ArrowLeft') R.pan(-step, 0);
+      else if (k === 'ArrowRight') R.pan(step, 0);
+      else if (k === 'ArrowUp') R.pan(0, -step);
+      else if (k === 'ArrowDown') R.pan(0, step);
+      else if (!this.canAct()) return;
+      else if (k === 'e' || k === 'E') this.endTurn();
+      else if (k === 'n' || k === 'N') this.nextHero();
+      else if (k === 'h' || k === 'H') { const h = this.selHero(); if (h) this.openHero(h); }
+      else if (k === 'b' || k === 'B') { const h = this.selHero(); if (h) this.spellbook(h); }
+      else if (k === ' ' || k === 'Enter') { e.preventDefault(); this.doMove(); }
+      else if (k === 'c' || k === 'C') {
+        const cs = Game.castlesOf(Game.viewer);
+        if (cs.length) { R.centerOn(cs[0].x, cs[0].y); this.openCastle(cs[0]); }
+      }
+      else if (k === 'g' || k === 'G') { this.prefs.grid = !this.prefs.grid; this.savePrefs(); R.dirty = true; }
+    });
+  },
+
+  /* ---------- Información emergente ---------- */
+  bindTooltips() {
+    document.addEventListener('mouseover', e => {
+      const t = e.target.closest && e.target.closest('[data-tip]');
+      if (t) this.showTip(t.dataset.tip, e.clientX, e.clientY, 'dom');
+      else this.hideTip('dom');
+    });
+    document.addEventListener('mousemove', e => {
+      if (this.tipSrc) this.placeTip(e.clientX, e.clientY);
+    });
+  },
+  showTip(html, x, y, src) {
+    const t = this.el.tip;
+    if (this.tipHtml !== html) { t.innerHTML = html; this.tipHtml = html; }
+    this.tipSrc = src;
+    t.classList.remove('hidden');
+    this.placeTip(x, y);
+  },
+  placeTip(x, y) {
+    const t = this.el.tip;
+    const w = t.offsetWidth, h = t.offsetHeight;
+    let left = x + 16, top = y + 18;
+    if (left + w > window.innerWidth - 6) left = x - w - 12;
+    if (top + h > window.innerHeight - 6) top = y - h - 12;
+    t.style.left = Math.max(4, left) + 'px'; t.style.top = Math.max(4, top) + 'px';
+  },
+  hideTip(src) {
+    if (src && this.tipSrc !== src) return;
+    this.tipSrc = null; this.tipHtml = null;
+    this.el.tip.classList.add('hidden');
+  },
+  myStrength() {
+    const h = this.selHero();
+    if (h) return Game.heroStr(h);
+    const hs = Game.heroesOf(Game.viewer);
+    return hs.length ? Math.max(...hs.map(x => Game.heroStr(x))) : 0;
+  },
+  threatHtml(str) {
+    const [t, c] = Game.threat(this.myStrength(), str);
+    return `Amenaza: <b style="color:${c}">${t}</b>`;
+  },
+  mapTip(x, y) {
+    if (!Game.inb(x, y)) return null;
+    const p = this.viewerP();
+    if (!p || !Game.explored(p.idx, x, y)) return null;
+    const i = Game.idx(x, y);
+    const t = D.TERRAIN[G.terrain[i]];
+    const o = Game.objAt(x, y), h = Game.heroAt(x, y);
+    let s = '';
+    if (h) {
+      s = `<div class="tipHead">${Art.ptImg(h, 2)}<b>${U.esc(h.name)}</b></div> <span class="muted">(${Game.ownerName(h.owner)})</span><br>${Game.heroClass(h)} · Nivel ${h.level}`;
+      if (h.owner === p.idx) s += `<br>${h.army.filter(Boolean).map(a => `<span class="aChip">${Art.crImg(a.cid, 1)}<b>${a.n}</b></span>`).join('')}`;
+      else s += `<br>${this.threatHtml(Game.heroStr(h))}`;
+      if (!o) return s;
+      s += '<hr>';
+    }
+    if (o) {
+      switch (o.type) {
+        case 'castle':
+          s += `<div class="tipHead">${Art.img(Art.castle(o.fac, o.owner), 1)}<b>${U.esc(o.name)}</b></div>${D.FACTIONS[o.fac].name} · <span style="color:${Game.ownerColor(o.owner)}">${Game.ownerName(o.owner)}</span>`;
+          if (o.owner !== p.idx) s += `<br>${this.threatHtml(Game.castleStr(o))}`;
+          break;
+        case 'mine': {
+          const m = D.MINES[o.kind];
+          s += `<div class="tipHead">${Art.img(Art.mine(o.kind, o.owner), 2)}<b>${m.name}</b></div> <span class="muted">(${Game.ownerName(o.owner)})</span><br>+${m.amt} de ${D.RES_NAME[m.res].toLowerCase()} al día`;
+          break;
+        }
+        case 'res': s += `<div class="tipHead">${Art.resImg(o.res, 2)}<b>${D.RES_NAME[o.res]}</b></div><br>Cantidad: ${o.amt}`; break;
+        case 'urn': s += `<div class="tipHead">${Art.img(Art.spr('urn'), 2)}<b>Urna antigua</b></div>Contiene oro y algún recurso.`; break;
+        case 'chest': s += `<div class="tipHead">${Art.img(Art.spr('chest'), 2)}<b>Cofre del tesoro</b></div>Oro o experiencia, tú eliges.`; break;
+        case 'art': s += D.artTip(o.art); break;
+        case 'monster': {
+          const c = D.CR[o.cid];
+          s += `<div class="tipHead">${Art.crImg(o.cid, 2)}<b>${c.name}</b></div>${D.countWord(o.n)}<br>${this.threatHtml(Game.monsterStr(o))}<br><span class="muted">${D.creatureTip(o.cid).split('<br>').slice(1).join('<br>')}</span>`;
+          break;
+        }
+        case 'site': {
+          const st = D.SITES[o.kind];
+          s += `<div class="tipHead">${Art.img(Art.spr('site_' + o.kind), 2)}<b>${st.name}</b></div>${st.desc}`;
+          if (o.kind === 'shrine') s += `<br>Hechizo: ${Art.spellImg(o.spell, 1)} ${D.SPELLS[o.spell].name}`;
+          const sh = this.selHero();
+          if (sh && st.stat && o.visited[sh.id]) s += '<br><i class="muted">Ya visitado por este héroe</i>';
+          break;
+        }
+        case 'dwelling': s += `<div class="tipHead">${Art.img(Art.spr('tent'), 2)}<b>Campamento</b></div><br>Recluta: ${D.CR[o.cid].name}<br>Disponibles: ${o.avail} · ${D.CR[o.cid].gold}${Art.resIcon('gold')} c/u`; break;
+      }
+      return s;
+    }
+    s = `${t.name}${G.road[i] ? ' · camino' : ''}`;
+    if (G.obst[i]) s += ' · <span class="muted">infranqueable</span>';
+    else if (t.cost) s += ` <span class="muted">(coste ${G.road[i] ? D.ROAD_COST : t.cost})</span>`;
+    const gm = Game.guardMap().get(i);
+    if (gm) s += `<br><span style="color:#ff8a7a">${Art.uiImg('ui_warn', 1)} Vigilado por ${D.CR[gm.cid].name}</span>`;
+    return s;
+  },
+
+  /* ---------- Ventanas modales ---------- */
+  modal(html, opts) {
+    opts = opts || {};
+    const back = document.createElement('div');
+    back.className = 'modalBack';
+    const box = document.createElement('div');
+    box.className = 'modal ' + (opts.cls || '');
+    box.innerHTML = html;
+    back.appendChild(box);
+    this.el.modals.appendChild(back);
+    this.hideTip();
+    const m = {
+      back, box, closable: opts.closable !== false,
+      close: v => {
+        if (!back.isConnected) return;
+        back.remove();
+        this.modalStack = this.modalStack.filter(x => x !== m);
+        this.hideTip();
+        if (opts.onClose) opts.onClose(v);
+        this.refresh();
+      },
+    };
+    this.modalStack.push(m);
+    return m;
+  },
+  msg(title, html, buttons, closable) {
+    buttons = buttons || ['Aceptar'];
+    return new Promise(res => {
+      const m = this.modal(`<h2>${title}</h2><div class="msgBody">${html}</div><div class="btnRow">${buttons.map((b, i) => `<button data-i="${i}" class="${i === 0 ? 'primary' : ''}">${b}</button>`).join('')}</div>`,
+        { cls: 'small', closable: closable !== false, onClose: v => res(v === undefined ? buttons.length - 1 : v) });
+      m.box.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => m.close(+b.dataset.i); });
+      const first = m.box.querySelector('button.primary');
+      if (first) first.focus();
+    });
+  },
+  askNumber(title, max, initial) {
+    return new Promise(res => {
+      const m = this.modal(`<h2>${title}</h2><div class="msgBody center"><input type="range" min="1" max="${max}" value="${initial}" id="askR" class="wide"><div class="bigNum" id="askV">${initial}</div></div><div class="btnRow"><button class="primary" data-i="ok">Aceptar</button><button data-i="no">Cancelar</button></div>`,
+        { cls: 'small', onClose: v => res(v) });
+      const r = m.box.querySelector('#askR'), v = m.box.querySelector('#askV');
+      r.oninput = () => { v.textContent = r.value; };
+      m.box.querySelector('[data-i=ok]').onclick = () => m.close(+r.value);
+      m.box.querySelector('[data-i=no]').onclick = () => m.close(null);
+    });
+  },
+
+  /* ---------- Gestión de ejércitos ---------- */
+  slotHtml(s, ri, i, sel) {
+    const isSel = sel && sel.r === ri && sel.i === i;
+    if (!s) return `<div class="slot empty ${isSel ? 'sel' : ''}" data-slot="${ri}:${i}"></div>`;
+    return `<div class="slot ${isSel ? 'sel' : ''}" data-slot="${ri}:${i}" data-tip="${U.esc(D.creatureTip(s.cid, '<span class=muted>Clic: seleccionar/mover · Mayús+clic: dividir</span>'))}">${Art.crImg(s.cid, 2)}<span class="n">${s.n}</span></div>`;
+  },
+  armyRowsHtml(rows, state) {
+    return rows.map((r, ri) => `<div class="armyRow"><div class="rowLabel">${r.label}</div><div class="slots">${r.army.map((s, i) => this.slotHtml(s, ri, i, state.sel)).join('')}</div></div>`).join('');
+  },
+  async armyClick(rows, state, ri, i, shift) {
+    const A = rows[ri].army, s = A[i];
+    if (!state.sel) { if (s) state.sel = { r: ri, i }; return; }
+    const sr = state.sel.r, si = state.sel.i;
+    const src = rows[sr].army, S = src[si];
+    state.sel = null;
+    if (!S || (sr === ri && si === i)) return;
+    const leavesEmpty = rows[sr].hero && A !== src && Game.armyCount(src) === 1;
+    if (shift && (!s || s.cid === S.cid)) {
+      const maxMove = leavesEmpty ? S.n - 1 : S.n;
+      if (maxMove < 1) { this.feed('Un héroe necesita al menos una criatura.'); return; }
+      const n = await this.askNumber(`Dividir ${D.CR[S.cid].name}`, maxMove, Math.max(1, Math.floor(S.n / 2)));
+      if (!n || src[si] !== S) return;
+      if (s) s.n += n; else A[i] = { cid: S.cid, n };
+      S.n -= n;
+      if (S.n <= 0) src[si] = null;
+      return;
+    }
+    if (!s) {
+      if (leavesEmpty) { this.feed('Un héroe necesita al menos una tropa.'); return; }
+      A[i] = S; src[si] = null;
+    } else if (s.cid === S.cid) {
+      if (leavesEmpty) { this.feed('Un héroe necesita al menos una tropa.'); return; }
+      s.n += S.n; src[si] = null;
+    } else {
+      A[i] = S; src[si] = s;
+    }
+  },
+  bindArmy(box, rows, state, rerender) {
+    box.querySelectorAll('[data-slot]').forEach(el => {
+      el.onclick = async e => {
+        const [ri, i] = el.dataset.slot.split(':').map(Number);
+        await this.armyClick(rows, state, ri, i, e.shiftKey);
+        rerender();
+      };
+    });
+  },
+
+  /* ---------- Castillo ---------- */
+  openCastle(c) {
+    return new Promise(resolve => {
+      const state = { sel: null, dest: 'hero' };
+      const m = this.modal('', { cls: 'wide castleModal', onClose: () => resolve() });
+      const render = () => {
+        const p = G.players[c.owner];
+        const own = c.owner === Game.viewer && Game.cur().idx === c.owner;
+        const F = D.FACTIONS[c.fac];
+        const hero = Game.heroAt(c.x, c.y);
+        const vh = hero && hero.owner === c.owner ? hero : null;
+        const inc = Game.hallGold(c);
+        const costStr = cost => D.RES.filter(k => cost[k]).map(k => `${U.fmt(cost[k])}${Art.resIcon(k)}`).join(' ') || 'Gratis';
+        const builds = D.BUILD_ORDER.map(bid => {
+          const b = D.BUILDINGS[bid];
+          const chk = Game.canBuild(c, bid);
+          const built = !!c.built[bid];
+          const cls = built ? 'built' : chk.ok ? 'avail' : chk.lock ? 'locked' : 'nores';
+          const tip = `<b>${D.bName(bid, c.fac)}</b><br>${D.bDesc(bid, c.fac)}${built ? '' : `<br>Coste: ${costStr(b.cost)}`}${!built && !chk.ok ? `<br><span style=color:#f99>${U.esc(chk.reason)}</span>` : ''}`;
+          return `<div class="bCard ${cls}" data-tip="${U.esc(tip)}"><div class="bIcon">${b.tier ? Art.crImg(F.creatures[b.tier - 1], 2) : Art.bldImg(bid, 3)}</div><div class="bName">${D.bName(bid, c.fac)}</div>${built ? `<div class="bState">${Art.uiImg('ui_check', 2)} Construido</div>` : `<div class="bCost">${costStr(b.cost)}</div>${own ? `<button class="mini" data-act="build" data-b="${bid}" ${chk.ok ? '' : 'disabled'}>Construir</button>` : ''}`}</div>`;
+        }).join('');
+        const recruitRows = F.creatures.map((cid, k) => {
+          const t = k + 1, cr = D.CR[cid];
+          if (!c.built['dw' + t]) return '';
+          const av = c.avail[k];
+          const mx = own ? Math.min(av, Game.maxAfford(p, cid)) : 0;
+          return `<div class="rRow"><div class="rEm" data-tip="${U.esc(D.creatureTip(cid))}">${Art.crImg(cid, 2)}</div>
+            <div class="rInfo"><b>${cr.name}</b><br><small class="muted">Disp. ${av} · ${cr.gold}${Art.resIcon('gold')}${cr.crystal ? ` ${cr.crystal}${Art.resIcon('crystal')}` : ''} · +${Game.growth(c, t)}/sem</small></div>
+            ${own ? `<input type="range" min="0" max="${mx}" value="${mx}" data-t="${t}" ${mx ? '' : 'disabled'}><span class="rN" data-n="${t}">${mx}</span><button class="mini" data-act="recruit" data-t="${t}" ${mx ? '' : 'disabled'}>Reclutar</button>` : ''}</div>`;
+        }).join('') || '<div class="muted">Construye viviendas para reclutar criaturas.</div>';
+        let tavern = '';
+        if (c.built.tavern && own) {
+          const why = Game.canHire(c, p);
+          tavern = `<h3>${Art.bldImg('tavern', 2)} Taberna</h3>` + p.tavern.map((t, k) => t ? `<div class="tHero"><span class="portrait sm">${Art.ptImg(t, 2)}</span><div class="tInfo"><b>${U.esc(t.name)}</b> <small class="muted">Nv ${t.level}</small><br><small>${Game.heroClass(t)} · ${D.FACTIONS[t.fac].name}</small><br><small>${Art.statImg('att', 1)}${t.att} ${Art.statImg('def', 1)}${t.def} ${Art.statImg('int', 1)}${t.int} ${Art.statImg('pow', 1)}${t.pow}</small></div><button class="mini" data-act="hire" data-k="${k}" ${why ? `disabled data-tip="${U.esc(why)}"` : ''}>Contratar<br>${D.HERO_COST}${Art.resIcon('gold')}</button></div>` : '').join('');
+        }
+        let market = '';
+        if (c.built.market && own) {
+          market = `<h3>${Art.bldImg('market', 2)} Mercado</h3><div class="market">` + ['wood', 'ore', 'crystal'].map(r => `<div class="mRow"><span>${Art.resImg(r, 2)} ${D.RES_NAME[r]}</span>
+            <button class="mini" data-act="buy" data-r="${r}" data-q="1" data-tip="Comprar 1 por ${D.MARKET.buy[r]} de oro">+1</button>
+            <button class="mini" data-act="buy" data-r="${r}" data-q="5" data-tip="Comprar 5 por ${D.MARKET.buy[r] * 5} de oro">+5</button>
+            <button class="mini" data-act="sell" data-r="${r}" data-q="1" data-tip="Vender 1 por ${D.MARKET.sell[r]} de oro">−1</button>
+            <button class="mini" data-act="sell" data-r="${r}" data-q="5" data-tip="Vender 5 por ${D.MARKET.sell[r] * 5} de oro">−5</button></div>`).join('') + '</div>';
+        }
+        let guild = '';
+        if (c.built.mage1) {
+          guild = `<h3>${Art.bldImg('mage1', 2)} Gremio de magos</h3><div class="guild">`;
+          for (let l = 1; l <= 3; l++) {
+            if (!c.built['mage' + l]) continue;
+            guild += c.guild[l].map(sp => `<span class="spellChip" data-tip="<b>${D.SPELLS[sp].name}</b> (nivel ${l}, ${D.SPELLS[sp].cost} maná)<br>${D.spellDesc(sp, vh ? Game.stat(vh, 'pow') : 1)}">${Art.spellImg(sp, 1)} ${D.SPELLS[sp].name}</span>`).join('');
+          }
+          guild += '</div>';
+        }
+        const rows = [{ label: `${Art.img(Art.castle(c.fac, c.owner), 1)} Guarnición`, army: c.garrison, hero: false }];
+        if (vh) rows.push({ label: `${Art.ptImg(vh, 1)} ${U.esc(vh.name)}`, army: vh.army, hero: true });
+        m.box.innerHTML = `
+          <div class="cHead" style="--fc:${F.color}">
+            <div class="cTitle"><span class="facDot" style="background:${F.color}"></span><h2>${U.esc(c.name)}</h2><span class="muted">${F.name} · <span style="color:${Game.ownerColor(c.owner)}">${Game.ownerName(c.owner)}</span> · +${inc}${Art.resIcon('gold')}/día</span></div>
+            <button class="close" data-act="close">${Art.uiImg('ui_close', 2)}</button>
+          </div>
+          <div class="cBody">
+            <div class="cCol"><h3>${Art.uiImg('ui_hammer', 2)} Edificios ${c.builtToday ? '<small class="muted">(ya has construido hoy)</small>' : ''}</h3><div class="bGrid">${builds}</div></div>
+            <div class="cCol side">
+              <h3>${Art.crImg(F.creatures[0], 1)} Reclutar ${vh && own ? `<span class="destSel">→ <button class="mini ${state.dest === 'hero' ? 'on' : ''}" data-act="dest" data-d="hero">Héroe</button><button class="mini ${state.dest === 'garrison' ? 'on' : ''}" data-act="dest" data-d="garrison">Guarnición</button></span>` : ''}</h3>
+              ${recruitRows}
+              ${own ? `<div class="btnRow left"><button class="mini" data-act="recruitAll">Reclutar todo lo posible</button></div>` : ''}
+              ${tavern}${market}${guild}
+            </div>
+          </div>
+          <div class="cArmies">${this.armyRowsHtml(rows, state)}<div class="muted small">Clic en una tropa y luego en otra casilla para moverla o intercambiarla. Mayús+clic para dividir.</div></div>`;
+        if (own) this.bindArmy(m.box, rows, state, render);
+        m.box.querySelectorAll('input[type=range][data-t]').forEach(inp => {
+          inp.oninput = () => {
+            const t = +inp.dataset.t, cr = D.CR[F.creatures[t - 1]], n = +inp.value;
+            m.box.querySelector(`[data-n="${t}"]`).textContent = `${n} (${U.fmt(n * cr.gold)} oro)`;
+          };
+          inp.oninput();
+        });
+        this.renderTop();
+      };
+      m.box.addEventListener('click', e => {
+        const a = e.target.closest('[data-act]');
+        if (!a || a.disabled) return;
+        const p = G.players[c.owner];
+        const hero = Game.heroAt(c.x, c.y);
+        const vh = hero && hero.owner === c.owner ? hero : null;
+        const target = () => (vh && state.dest === 'hero') ? vh.army : c.garrison;
+        switch (a.dataset.act) {
+          case 'close': m.close(); return;
+          case 'build':
+            if (Game.build(c, a.dataset.b)) this.feed(`Construido: ${D.bName(a.dataset.b, c.fac)}`);
+            break;
+          case 'recruit': {
+            const t = +a.dataset.t;
+            const inp = m.box.querySelector(`input[data-t="${t}"]`);
+            const n = +inp.value;
+            if (n > 0 && !Game.recruit(c, t, n, target())) this.feed('No hay espacio en el ejército para otro tipo de criatura.');
+            break;
+          }
+          case 'recruitAll':
+            for (let t = 5; t >= 1; t--) if (c.built['dw' + t]) Game.recruit(c, t, c.avail[t - 1], target());
+            break;
+          case 'dest': state.dest = a.dataset.d; break;
+          case 'hire': {
+            const h = Game.hire(c, +a.dataset.k);
+            if (h) { this.feed(`${h.name} se une a tu causa.`); this.sel = { type: 'hero', id: h.id }; this.path = null; }
+            break;
+          }
+          case 'buy': if (!Game.trade(p, a.dataset.r, +a.dataset.q, true)) this.feed('Oro insuficiente.'); break;
+          case 'sell': if (!Game.trade(p, a.dataset.r, +a.dataset.q, false)) this.feed('No tienes suficiente.'); break;
+        }
+        render();
+      });
+      render();
+    });
+  },
+
+  /* ---------- Héroe ---------- */
+  openHero(h) {
+    return new Promise(resolve => {
+      const state = { sel: null };
+      const m = this.modal('', { cls: 'heroModal', onClose: () => resolve() });
+      const render = () => {
+        const b = Game.bonus(h);
+        const next = D.xpForLevel(h.level + 1), prev = D.xpForLevel(h.level);
+        const pow = Game.stat(h, 'pow');
+        const statBox = k => {
+          const v = Game.stat(h, k);
+          let eff = '';
+          if (k === 'att') eff = `+${v} ataque a tus criaturas`;
+          if (k === 'def') eff = `+${v} defensa a tus criaturas`;
+          if (k === 'int') eff = `${v * 10} de maná máximo, +${Game.manaRegen(h)}/día`;
+          if (k === 'pow') eff = `Daño de Flecha mágica: ${D.spellAmount('flecha', v)} · duración ${D.spellDuration(v)} rondas`;
+          return `<div class="statBox" data-tip="${U.esc(D.STAT_DESC[k])}"><div class="sIcon">${Art.statImg(k, 3)}</div><div class="sName">${D.STAT_NAME[k]}</div><div class="sVal">${v}${b[k] ? ` <small>(${h[k]}+${b[k]})</small>` : ''}</div><div class="sEff">${eff}</div></div>`;
+        };
+        const extra = [];
+        if (b.move) extra.push(`+${b.move} movimiento`);
+        if (b.speed) extra.push(`+${b.speed} velocidad de criaturas`);
+        if (b.hp) extra.push(`+${b.hp} vida de criaturas`);
+        if (b.gold) extra.push(`+${b.gold} oro/día`);
+        if (b.vision) extra.push(`+${b.vision} visión`);
+        const rows = [{ label: 'Ejército', army: h.army, hero: true }];
+        m.box.innerHTML = `
+          <div class="hHead"><div class="portrait big" style="border-color:${Game.ownerColor(h.owner)}">${Art.ptImg(h, 5)}</div>
+            <div><h2>${U.esc(h.name)}</h2><div class="muted">${Game.heroClass(h)} · ${D.FACTIONS[h.fac].name}</div>
+            <div>Nivel <b>${h.level}</b> · Experiencia ${U.fmt(h.xp)} / ${U.fmt(next)}</div>
+            <div class="bar xp"><div style="width:${Math.min(100, (h.xp - prev) / Math.max(1, next - prev) * 100)}%"></div></div></div>
+            <button class="close" data-act="close">${Art.uiImg('ui_close', 2)}</button></div>
+          <div class="stats4big">${['att', 'def', 'int', 'pow'].map(statBox).join('')}</div>
+          <div class="hInfo">${Art.uiImg('art_orbe', 1)} Maná ${h.mana}/${Game.maxMana(h)} · ${Art.uiImg('art_botas', 1)} Movimiento ${h.move}/${Game.maxMove(h)}${extra.length ? ' · ' + extra.join(' · ') : ''}</div>
+          ${this.armyRowsHtml(rows, state)}
+          <div class="btnRow left"><button class="mini" data-act="dismissStack" ${state.sel && Game.armyCount(h.army) > 1 ? '' : 'disabled'}>Licenciar tropa seleccionada</button></div>
+          <h3>Artefactos</h3><div class="arts">${h.arts.map(a => `<span class="artChip" data-tip="${U.esc(D.artTip(a))}">${Art.artImg(a, 1)} ${D.ARTIFACTS[a].name}</span>`).join('') || '<span class="muted">Ninguno. Búscalos por el mapa.</span>'}</div>
+          <h3>Hechizos</h3><div class="arts">${h.spells.map(sp => `<span class="spellChip" data-tip="<b>${D.SPELLS[sp].name}</b> (nivel ${D.SPELLS[sp].lvl}, ${D.SPELLS[sp].cost} maná)<br>${U.esc(D.spellDesc(sp, pow))}">${Art.spellImg(sp, 1)} ${D.SPELLS[sp].name}</span>`).join('') || '<span class="muted">Ninguno. Visita un gremio de magos o un santuario.</span>'}</div>
+          <div class="btnRow"><button data-act="fire" class="danger">Despedir héroe</button><button class="primary" data-act="close">Cerrar</button></div>`;
+        this.bindArmy(m.box, rows, state, render);
+      };
+      m.box.addEventListener('click', async e => {
+        const a = e.target.closest('[data-act]');
+        if (!a || a.disabled) return;
+        if (a.dataset.act === 'close') { m.close(); return; }
+        if (a.dataset.act === 'dismissStack' && state.sel) {
+          h.army[state.sel.i] = null; state.sel = null; render();
+        }
+        if (a.dataset.act === 'fire') {
+          const r = await this.msg('Despedir héroe', `¿Seguro que quieres despedir a ${U.esc(h.name)}? Perderás su ejército y sus artefactos.`, ['Despedir', 'Cancelar']);
+          if (r === 0) {
+            Game.killHero(h, false);
+            m.close();
+            Game.checkElimination();
+          }
+        }
+      });
+      render();
+    });
+  },
+  exchange(h1, h2) {
+    return new Promise(resolve => {
+      const state = { sel: null };
+      const m = this.modal('', { cls: 'heroModal', onClose: () => resolve() });
+      const render = () => {
+        const rows = [{ label: `${Art.ptImg(h1, 1)} ${U.esc(h1.name)}`, army: h1.army, hero: true }, { label: `${Art.ptImg(h2, 1)} ${U.esc(h2.name)}`, army: h2.army, hero: true }];
+        const arts = (h, k) => h.arts.map((a, i) => `<span class="artChip click" data-art="${k}:${i}" data-tip="${U.esc(D.artTip(a))}<br><i>Clic para dárselo al otro héroe</i>">${Art.artImg(a, 1)} ${D.ARTIFACTS[a].name}</span>`).join('') || '<span class="muted">—</span>';
+        m.box.innerHTML = `<div class="hHead"><h2>${Art.uiImg('ui_swap', 2)} Encuentro de héroes</h2><button class="close" data-act="close">${Art.uiImg('ui_close', 2)}</button></div>
+          ${this.armyRowsHtml(rows, state)}
+          <div class="exArts"><div><h3>${U.esc(h1.name)}</h3><div class="arts">${arts(h1, 0)}</div></div><div><h3>${U.esc(h2.name)}</h3><div class="arts">${arts(h2, 1)}</div></div></div>
+          <div class="btnRow"><button class="primary" data-act="close">Cerrar</button></div>`;
+        this.bindArmy(m.box, rows, state, render);
+        m.box.querySelectorAll('[data-art]').forEach(el => el.onclick = () => {
+          const [k, i] = el.dataset.art.split(':').map(Number);
+          const from = k === 0 ? h1 : h2, to = k === 0 ? h2 : h1;
+          to.arts.push(from.arts.splice(i, 1)[0]);
+          render();
+        });
+      };
+      m.box.addEventListener('click', e => { const a = e.target.closest('[data-act=close]'); if (a) m.close(); });
+      render();
+    });
+  },
+  levelUp(h, opts) {
+    return new Promise(resolve => {
+      const m = this.modal(`<h2>${Art.uiImg('ui_star', 2)} ¡${U.esc(h.name)} sube al nivel ${h.level}!</h2><div class="msgBody">Elige qué atributo mejorar:</div>
+        <div class="lvlOpts">${opts.map(k => `<button class="lvlBtn" data-k="${k}"><span class="sIcon">${Art.statImg(k, 4)}</span><b>+1 ${D.STAT_NAME[k]}</b><small>${D.STAT_DESC[k]}</small><small class="muted">Ahora: ${h[k]}</small></button>`).join('')}</div>`,
+        { cls: 'small', closable: false, onClose: v => resolve(v) });
+      m.box.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => m.close(b.dataset.k); });
+    });
+  },
+  dwelling(h, o) {
+    return new Promise(resolve => {
+      const p = G.players[h.owner], c = D.CR[o.cid];
+      o.owner = h.owner;
+      const mx = Math.min(o.avail, Math.floor(p.res.gold / c.gold));
+      const m = this.modal(`<h2>${Art.uiImg('tent', 2)} Campamento</h2><div class="msgBody center"><div class="bigIcon">${Art.crImg(o.cid, 5)}</div>${D.creatureTip(o.cid)}<br><br>Disponibles: <b>${o.avail}</b> · Coste: ${c.gold}${Art.resIcon('gold')} cada uno</div>
+        ${mx ? `<div class="center"><input type="range" class="wide" min="0" max="${mx}" value="${mx}" id="dwR"><div id="dwV" class="bigNum">${mx}</div></div>` : '<div class="center muted">No puedes reclutar ninguno ahora mismo.</div>'}
+        <div class="btnRow"><button class="primary" data-a="ok" ${mx ? '' : 'disabled'}>Reclutar</button><button data-a="no">Salir</button></div>`,
+        { cls: 'small', onClose: () => resolve() });
+      const r = m.box.querySelector('#dwR'), v = m.box.querySelector('#dwV');
+      if (r) { r.oninput = () => { v.textContent = `${r.value} (${U.fmt(r.value * c.gold)} oro)`; }; r.oninput(); }
+      m.box.querySelector('[data-a=ok]').onclick = () => {
+        const n = r ? +r.value : 0;
+        if (n > 0) {
+          if (Game.armyAdd(h.army, o.cid, n)) { p.res.gold -= n * c.gold; o.avail -= n; this.feed(`Reclutas ${n} ${c.name}.`); }
+          else this.feed('No hay espacio en el ejército.');
+        }
+        m.close();
+      };
+      m.box.querySelector('[data-a=no]').onclick = () => m.close();
+    });
+  },
+  spellbook(h) {
+    const pow = Game.stat(h, 'pow');
+    const m = this.modal(`<div class="hHead"><h2>${Art.uiImg('ui_book', 2)} Libro de hechizos de ${U.esc(h.name)}</h2><button class="close" data-act="close">${Art.uiImg('ui_close', 2)}</button></div>
+      <div class="muted">Maná ${h.mana}/${Game.maxMana(h)} · Potencia ${pow}. Los hechizos de combate se lanzan durante la batalla (una vez por ronda).</div>
+      <div class="spellList">${h.spells.map(sp => {
+        const S = D.SPELLS[sp];
+        return `<div class="spRow"><span class="em">${Art.spellImg(sp, 3)}</span><div><b>${S.name}</b> <span class="muted">· nivel ${S.lvl} · ${S.cost} maná${S.adventure ? ' · aventura' : ''}</span><br><small>${D.spellDesc(sp, pow)}</small></div>${S.adventure ? `<button class="mini" data-cast="${sp}" ${h.mana >= S.cost ? '' : 'disabled'}>Lanzar</button>` : ''}</div>`;
+      }).join('') || '<div class="muted">No conoces ningún hechizo.</div>'}</div>`, { cls: 'small' });
+    m.box.addEventListener('click', e => {
+      if (e.target.closest('[data-act=close]')) { m.close(); return; }
+      const b = e.target.closest('[data-cast]');
+      if (!b) return;
+      if (b.dataset.cast === 'regreso') {
+        const err = Game.castReturn(h);
+        m.close();
+        if (err) this.msg('Regreso', err);
+        else { this.path = null; R.centerOn(h.x, h.y); this.feed(`${h.name} regresa a su castillo.`); }
+      }
+    });
+  },
+
+  /* ---------- Combate (diálogos) ---------- */
+  armyLine(army) {
+    return army.filter(Boolean).map(s => `<span class="aChip" data-tip="${U.esc(D.creatureTip(s.cid))}">${Art.crImg(s.cid, 1)}<b>${s.n}</b></span>`).join('') || '<span class="muted">—</span>';
+  },
+  preCombat(cb, o) {
+    const side = (i, x) => {
+      const h = x.hero;
+      const title = h ? `${Art.ptImg(h, 2)} ${U.esc(h.name)} <small class="muted">Nv ${h.level}</small>` : (x.castle && i === 1 ? `${Art.img(Art.castle(x.castle.fac, x.castle.owner), 1)} ${U.esc(x.castle.name)}` : 'Criaturas neutrales');
+      const str = h ? Game.heroStr(h) : Game.armyValue(x.army) * (i === 1 && cb.fort ? 1.3 : 1);
+      return { html: `<div class="pcSide" style="border-color:${Game.ownerColor(cb.owners[i])}"><div class="pcTitle">${title}</div><div class="muted">${Game.ownerName(cb.owners[i])}</div><div class="aLine">${this.armyLine(x.army)}</div></div>`, str };
+    };
+    const a = side(0, o.att), d = side(1, o.def);
+    const hs = cb.human[0] ? 0 : 1;
+    const [t, col] = Game.threat(hs === 0 ? a.str : d.str, hs === 0 ? d.str : a.str);
+    return this.msg(`${Art.uiImg('stat_att', 2)} ¡Combate!`, `<div class="pcWrap">${a.html}<div class="vs">VS</div>${d.html}</div><div class="center">Valoración: <b style="color:${col}">${t}</b></div>`,
+      [`${Art.uiImg('stat_att', 2)} Luchar`, `${Art.uiImg('sp_rayo', 2)} Resolución rápida`], false).then(r => r === 1 ? 'auto' : 'fight');
+  },
+  combatResult(res, cb) {
+    const hs = cb.human[0] ? 0 : 1;
+    const won = res.winner === hs;
+    const loss = l => l.map(x => `<span class="aChip">${Art.crImg(x.cid, 1)}<b>${x.n}</b></span>`).join('') || '<span class="muted">Ninguna</span>';
+    const wh = res.heroes[res.winner];
+    let txt = `<div class="bigIcon">${won ? Art.uiImg('art_caliz', 5) : Art.uiImg('ui_skull', 5)}</div>`;
+    if (res.retreat >= 0) txt += `<div class="center">${res.retreat === hs ? 'Has huido del combate.' : 'El enemigo ha huido.'}</div>`;
+    txt += `<div class="resGrid"><div><b>Tus bajas</b><div class="aLine">${loss(res.losses[hs])}</div></div><div><b>Bajas enemigas</b><div class="aLine">${loss(res.losses[1 - hs])}</div></div></div>`;
+    if (wh && res.xp[res.winner]) txt += `<div class="center">${Art.ptImg(wh, 2)} ${U.esc(wh.name)} gana <b>${U.fmt(res.xp[res.winner])}</b> de experiencia.</div>`;
+    return this.msg(won ? '¡Victoria!' : 'Derrota', txt);
+  },
+
+  /* ---------- Turnos ---------- */
+  async humanTurn(p) {
+    Game.viewer = p.idx;
+    R.fogDirty = true;
+    this.el.ai.classList.add('hidden');
+    this.sel = null; this.path = null; this.pathKey = null;
+    const humans = G.players.filter(q => q.type === 'human' && q.alive).length;
+    const hs = Game.heroesOf(p.idx), cs = Game.castlesOf(p.idx);
+    if (hs.length) R.centerOn(hs[0].x, hs[0].y); else if (cs.length) R.centerOn(cs[0].x, cs[0].y);
+    if (humans > 1) await this.msg(`Turno de ${p.name}`, `<div class="bigIcon">${Art.img(Art.spr('art_estandarte', { r: p.color }, p.color), 6)}</div><div class="center">Pasa el control a <b style="color:${p.color}">${p.name}</b>.</div>`, ['Comenzar']);
+    if (hs.length) this.select('hero', hs[0].id);
+    this.refresh();
+    if (G.day > 1 && (G.day - 1) % 7 === 0 && G.weekMsgFor !== G.day + ':' + p.idx) {
+      G.weekMsgFor = G.day + ':' + p.idx;
+      this.feed(`Comienza la semana ${Math.floor((G.day - 1) / 7) + 1}: tus castillos tienen nuevas criaturas y la taberna, nuevos héroes.`);
+    }
+    if (!cs.length && hs.length) this.feed('¡No te queda ningún castillo! Conquista uno.');
+    this.save('auto', true);
+  },
+  aiTurn(p) {
+    this.path = null;
+    this.el.ai.innerHTML = `<span class="pdot" style="background:${p.color}"></span>Turno de ${p.name} (IA)…`;
+    this.el.ai.classList.remove('hidden');
+    this.refresh();
+  },
+  gameOver(win, p) {
+    this.el.ai.classList.add('hidden');
+    const title = win ? (G.players.filter(q => q.type === 'human').length > 1 ? `¡${p.name} gana!` : '¡Victoria!') : 'Derrota';
+    const body = win ? `<div class="bigIcon">${Art.uiImg('art_corona', 6)}</div><div class="center">Todos tus rivales han caído. El reino es tuyo tras ${G.day} días.</div>`
+      : `<div class="bigIcon">${Art.uiImg('ui_skull', 6)}</div><div class="center">Has perdido todos tus castillos y héroes.</div>`;
+    setTimeout(async () => {
+      const r = await this.msg(title, body, ['Menú principal', 'Ver el mapa']);
+      if (r === 0) this.showMenu();
+    }, 50);
+  },
+
+  /* ---------- Guardar y cargar ---------- */
+  save(slot, silent) {
+    try {
+      localStorage.setItem('ryh_' + slot, JSON.stringify(G));
+      localStorage.setItem('ryh_' + slot + '_meta', JSON.stringify({ day: Game.dateStr(), when: new Date().toLocaleString('es-ES'), w: G.w }));
+      if (!silent) this.feed('Partida guardada.');
+    } catch (e) {
+      if (!silent) this.msg('Error', 'No se pudo guardar: ' + U.esc(e.message));
+    }
+  },
+  load(slot) {
+    const s = localStorage.getItem('ryh_' + slot);
+    if (!s) return this.msg('Cargar', 'No hay partida guardada.');
+    try {
+      G = JSON.parse(s);
+    } catch (e) { return this.msg('Error', 'La partida guardada está dañada.'); }
+    while (this.modalStack.length) this.modalStack[0].close();
+    Game.rebuildIndex();
+    Game.busy = 0; Game.aiTurn = false;
+    this.showGame();
+    R.prerender();
+    if (G.players[G.cur].type === 'human') this.humanTurn(G.players[G.cur]);
+    else Game.startTurn();
+  },
+
+  /* ---------- Menú principal ---------- */
+  showGame() {
+    this.inMenu = false;
+    this.el.menu.classList.add('hidden');
+    this.el.app.classList.remove('hidden');
+    R.resize();
+  },
+  showMenu() {
+    this.inMenu = true;
+    this.hideTip();
+    this.el.app.classList.add('hidden');
+    this.el.menu.classList.remove('hidden');
+    const meta = k => { try { return JSON.parse(localStorage.getItem('ryh_' + k + '_meta') || 'null'); } catch (e) { return null; } };
+    const mManual = meta('manual'), mAuto = meta('auto');
+    const facOpts = `<option value="-1">Aleatoria</option>` + D.FACTIONS.map((f, i) => `<option value="${i}">${f.name}</option>`).join('');
+    const defaults = ['human', 'ai', 'none', 'none'];
+    const canResume = G && !G.over;
+    this.el.menu.innerHTML = `<div class="menuBox">
+      <div class="menuBanner">${D.FACTIONS.map((f, i) => Art.img(Art.castle(i, -1), 2)).join('')}</div><h1>Reinos y Héroes</h1>
+      <div class="sub">Estrategia fantástica por turnos</div>
+      ${canResume ? `<button class="primary big" id="mResume">${Art.uiImg('ui_move', 2)} Volver a la partida</button>` : ''}
+      <div class="setup">
+        <h3>Jugadores</h3>
+        ${D.PLAYER_COLORS.map((c, i) => `<div class="pRow"><span class="pdot big" style="background:${c.c}"></span><b>${c.name}</b>
+          <select id="pt${i}"><option value="human">Humano</option><option value="ai">IA</option><option value="none">—</option></select>
+          <select id="pf${i}">${facOpts}</select></div>`).join('')}
+        <h3>Mapa</h3>
+        <div class="pRow"><label>Tamaño</label><select id="mSize"><option value="36">Pequeño (36×36)</option><option value="48" selected>Mediano (48×48)</option><option value="64">Grande (64×64)</option></select>
+          <label>Dificultad</label><select id="mDiff"><option value="0">Fácil</option><option value="1" selected>Normal</option><option value="2">Difícil</option></select></div>
+        <div class="pRow"><label>Semilla</label><input id="mSeed" placeholder="aleatoria" size="10">
+          <label><input type="checkbox" id="mFast" ${this.prefs.cbFast ? 'checked' : ''}> Animaciones de combate rápidas</label></div>
+      </div>
+      <div class="btnRow"><button class="primary big" id="mStart">${Art.uiImg('stat_att', 2)} Nueva partida</button></div>
+      <div class="btnRow">
+        <button id="mLoadM" ${mManual ? '' : 'disabled'}>${Art.uiImg('ui_load', 2)} Cargar guardada${mManual ? `<br><small>${mManual.day}</small>` : ''}</button>
+        <button id="mLoadA" ${mAuto ? '' : 'disabled'}>${Art.uiImg('ui_end', 2)} Autoguardado${mAuto ? `<br><small>${mAuto.day}</small>` : ''}</button>
+      </div>
+      <details class="howto"><summary>Cómo se juega</summary>
+        <ul>
+          <li><b>Héroes:</b> clic en un héroe para seleccionarlo, clic en un destino para ver la ruta (verde = hoy, rojo = días siguientes) y otro clic (o Espacio) para moverlo.</li>
+          <li><b>Castillos:</b> construye un edificio al día, recluta criaturas, contrata héroes en la taberna y aprende hechizos en el gremio de magos.</li>
+          <li><b>Mapa:</b> recoge recursos, conquista minas (producen cada día), busca artefactos, cofres y lugares que mejoran a tus héroes. Los monstruos vigilan las casillas de alrededor.</li>
+          <li><b>Atributos:</b> ${Art.statImg('att', 1)} Fuerza suma ataque a tus criaturas, ${Art.statImg('def', 1)} Defensa suma defensa, ${Art.statImg('int', 1)} Inteligencia da maná y ${Art.statImg('pow', 1)} Potencia hace más fuertes tus hechizos.</li>
+          <li><b>Combate:</b> cada tropa actúa según su velocidad. Mueve, ataca (elige el lado del ataque con la posición del ratón), dispara, espera o defiéndete. Tu héroe puede lanzar un hechizo por ronda.</li>
+          <li><b>Victoria:</b> elimina a todos los rivales (sin castillos ni héroes).</li>
+          <li><b>Atajos:</b> E fin de turno · N siguiente héroe · H ficha · B hechizos · C castillo · G rejilla · flechas o arrastrar para desplazar el mapa.</li>
+        </ul>
+      </details>
+    </div>`;
+    defaults.forEach((d, i) => { document.getElementById('pt' + i).value = d; });
+    const $ = id => document.getElementById(id);
+    if (canResume) $('mResume').onclick = () => { this.showGame(); this.refresh(); };
+    $('mFast').onchange = e => { this.prefs.cbFast = e.target.checked; this.savePrefs(); };
+    $('mLoadM').onclick = () => this.load('manual');
+    $('mLoadA').onclick = () => this.load('auto');
+    $('mStart').onclick = () => {
+      const players = [];
+      for (let i = 0; i < 4; i++) {
+        const t = $('pt' + i).value;
+        if (t === 'none') continue;
+        let f = +$('pf' + i).value;
+        players.push({ type: t, fac: f });
+      }
+      if (players.length < 2) return this.msg('Jugadores', 'Necesitas al menos dos jugadores.');
+      if (!players.some(p => p.type === 'human')) return this.msg('Jugadores', 'Necesitas al menos un jugador humano.');
+      const used = new Set(players.filter(p => p.fac >= 0).map(p => p.fac));
+      for (const p of players) if (p.fac < 0) {
+        const free = D.FACTIONS.map((_, i) => i).filter(i => !used.has(i));
+        p.fac = free.length ? U.pick(free) : U.ri(0, 5);
+        used.add(p.fac);
+      }
+      const seedTxt = $('mSeed').value.trim();
+      let seed = 0;
+      for (const ch of seedTxt) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+      this.startGame({ players, size: +$('mSize').value, difficulty: +$('mDiff').value, seed });
+    };
+  },
+  async startGame(setup) {
+    while (this.modalStack.length) this.modalStack[0].close();
+    Game.busy = 0; Game.aiTurn = false;
+    Game.newGame(setup);
+    this.showGame();
+    R.prerender();
+    const p = G.players[Game.viewer];
+    const c = Game.castlesOf(p.idx)[0];
+    R.centerOn(c.x, c.y);
+    await Game.startTurn();
+  },
+};
