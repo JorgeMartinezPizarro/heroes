@@ -1,11 +1,74 @@
 'use strict';
-/* Combate táctico por turnos en una cuadrícula de 12×8 */
+/* Combate táctico por turnos en un tablero hexagonal de 13×9 (filas impares desplazadas media casilla) */
 const Combat = (() => {
-  const W = 12, H = 8, TOPA = 24;   // cuadrícula y franja de paisaje (en píxeles de arte)
-  let AS = 4, CS = 64, OY = 96;     // escala de arte, casilla y desplazamiento vertical en el lienzo
+  const W = 13, H = 9;
+  // Geometría en píxeles de arte de doble resolución: hexágono de punta arriba, lados oblicuos 2:1
+  const HXW = 32, HXH = 36, SL = 8, RSTEP = HXH - SL, TOPA = 40;
+  const BW = W * HXW + HXW / 2, BH = TOPA + (H - 1) * RSTEP + HXH;
+  const RANGE = 7;                  // más allá, los disparos hacen la mitad de daño
+  let S = 2;                        // píxeles de pantalla por píxel de arte
   let cb = null;
   let view = null;
   let uidc = 1;
+
+  /* ---------- Geometría hexagonal ---------- */
+  const hx0 = (x, y) => x * HXW + (y & 1) * (HXW / 2);      // esquina del rectángulo que contiene el hexágono
+  const hy0 = y => TOPA + y * RSTEP;
+  const hcx = (x, y) => hx0(x, y) + HXW / 2;                  // centro
+  const hcy = y => hy0(y) + HXH / 2;
+  const NB = [[[1, 0], [-1, 0], [-1, -1], [0, -1], [-1, 1], [0, 1]], [[1, 0], [-1, 0], [0, -1], [1, -1], [0, 1], [1, 1]]];
+  const nbrs = (x, y) => NB[y & 1].map(([dx, dy]) => [x + dx, y + dy]);
+  const cube = (x, y) => x - ((y - (y & 1)) >> 1);
+  const hdist = (x1, y1, x2, y2) => { const dq = cube(x1, y1) - cube(x2, y2), dr = y1 - y2; return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2; };
+  /* Máscara de un hexágono y mapa de qué casilla ocupa cada píxel del tablero */
+  const HMASK = (() => {
+    const m = new Uint8Array(HXW * HXH);
+    for (let r = 0; r < HXH; r++) {
+      const rr = r < SL ? r : r >= HXH - SL ? HXH - 1 - r : SL;
+      const half = rr >= SL ? HXW / 2 : 2 * (rr + 1);
+      for (let c = HXW / 2 - half; c < HXW / 2 + half; c++) m[r * HXW + c] = 1;
+    }
+    return m;
+  })();
+  const IDMAP = (() => {
+    const m = new Int16Array(BW * BH).fill(-1);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const ox = hx0(x, y), oy = hy0(y);
+      for (let r = 0; r < HXH; r++) for (let c = 0; c < HXW; c++) {
+        if (!HMASK[r * HXW + c]) continue;
+        const i = (oy + r) * BW + ox + c;
+        if (m[i] < 0) m[i] = y * W + x;
+      }
+    }
+    return m;
+  })();
+  const hexAt = (px, py) => {
+    px = Math.floor(px); py = Math.floor(py);
+    if (px < 0 || py < 0 || px >= BW || py >= BH) return null;
+    const id = IDMAP[py * BW + px];
+    return id < 0 ? null : { x: id % W, y: Math.floor(id / W) };
+  };
+  /* Lienzos de relleno y de contorno de un hexágono (cacheados por color) */
+  const hexCv = {};
+  function hexShape(col, outline) {
+    const key = col + (outline ? '|o' : '|f');
+    if (hexCv[key]) return hexCv[key];
+    const c = document.createElement('canvas'); c.width = HXW; c.height = HXH;
+    const x = c.getContext('2d'), img = x.createImageData(HXW, HXH);
+    const rgba = Art.rgb(col.slice(0, 7)), al = col.length > 7 ? parseInt(col.slice(7), 16) : 255;
+    const inM = (cx, cy) => cx >= 0 && cy >= 0 && cx < HXW && cy < HXH && HMASK[cy * HXW + cx];
+    for (let r = 0; r < HXH; r++) for (let cc = 0; cc < HXW; cc++) {
+      if (!inM(cc, r)) continue;
+      const edge = !inM(cc - 1, r) || !inM(cc + 1, r) || !inM(cc, r - 1) || !inM(cc, r + 1);
+      const edge2 = edge || !inM(cc - 2, r) || !inM(cc + 2, r) || !inM(cc, r - 2) || !inM(cc, r + 2);
+      if (outline ? !edge2 : edge2) continue;
+      const o = (r * HXW + cc) * 4;
+      img.data[o] = rgba[0]; img.data[o + 1] = rgba[1]; img.data[o + 2] = rgba[2]; img.data[o + 3] = al;
+    }
+    x.putImageData(img, 0, 0);
+    hexCv[key] = c;
+    return c;
+  }
 
   /* ---------- Consultas ---------- */
   const inb = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
@@ -192,7 +255,7 @@ const Combat = (() => {
     const spd = sSpd(s);
     if (s.d.fly) {
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const d = U.cheb(x, y, s.x, s.y);
+        const d = hdist(x, y, s.x, s.y);
         if (d > 0 && d <= spd && !blocked(x, y, s)) map.set(x + ',' + y, { d, prev: null, x, y });
       }
       return map;
@@ -202,8 +265,8 @@ const Combat = (() => {
       const [x, y] = q.shift();
       const cur = map.get(x + ',' + y);
       if (cur.d >= spd) continue;
-      for (const [dx, dy] of U.DIRS8) {
-        const nx = x + dx, ny = y + dy, k = nx + ',' + ny;
+      for (const [nx, ny] of nbrs(x, y)) {
+        const k = nx + ',' + ny;
         if (map.has(k) || blocked(nx, ny, s)) continue;
         map.set(k, { d: cur.d + 1, prev: x + ',' + y, x: nx, y: ny });
         q.push([nx, ny]);
@@ -235,7 +298,7 @@ const Combat = (() => {
     let Dd = sDef(t);
     if (a.d.pierce) Dd *= 0.5;
     let m = A >= Dd ? Math.min(4, 1 + 0.05 * (A - Dd)) : Math.max(0.3, 1 - 0.025 * (Dd - A));
-    if (o.ranged && U.cheb(a.x, a.y, t.x, t.y) > 6) m *= 0.5;
+    if (o.ranged && hdist(a.x, a.y, t.x, t.y) > RANGE) m *= 0.5;
     if (o.melee && a.d.shots && !a.d.noPenalty) m *= 0.5;
     if (o.charge && a.d.charge) m *= 1 + 0.05 * o.charge;
     return { min: Math.max(1, Math.floor(a.n * a.d.min * m)), max: Math.max(1, Math.floor(a.n * a.d.max * m)), m };
@@ -287,12 +350,12 @@ const Combat = (() => {
     }
     if (!t.alive) log(`${t.d.name} de ${sideName(t.side)} cae.`);
   }
-  const enemyAdjacent = s => alive(1 - s.side).some(e => U.cheb(e.x, e.y, s.x, s.y) === 1);
+  const enemyAdjacent = s => alive(1 - s.side).some(e => hdist(e.x, e.y, s.x, s.y) === 1);
   const canShoot = s => !!s.d.shots && s.shots > 0 && !enemyAdjacent(s);
   async function melee(s, t, from) {
     let moved = 0;
     if (from && (from.x !== s.x || from.y !== s.y)) moved = await moveTo(s, from.x, from.y);
-    if (U.cheb(s.x, s.y, t.x, t.y) !== 1) return;
+    if (hdist(s.x, s.y, t.x, t.y) !== 1) return;
     if (cb.visible) await animLunge(s, t);
     await strike(s, t, { melee: true, charge: moved });
     if (t.alive && s.alive && t.retals > 0 && !s.d.noRetal) {
@@ -325,7 +388,7 @@ const Combat = (() => {
       const killed = applyDmg(t, dmg);
       log(`Una torre de flechas dispara a ${nm}: ${dmg} de daño${killed ? `, mueren ${killed}` : ''}.`);
       if (cb.visible) {
-        cb.fx.push({ kind: 'shot', x0: W - 0.2, y0: -0.6, x1: t.x + 0.5, y1: t.y + 0.5, t0: performance.now(), ms: 260 * speedMul() });
+        cb.fx.push({ kind: 'shot', x0: BW - 20, y0: TOPA - 30, x1: hcx(t.x, t.y), y1: hcy(t.y) - 8, t0: performance.now(), ms: 260 * speedMul() });
         await wait(260);
         fxText(t, `-${dmg}`, '#ff7b6b'); fxFlash(t);
         await wait(250);
@@ -370,7 +433,7 @@ const Combat = (() => {
       }
       case 'area': {
         for (const s of alive()) {
-          if (U.cheb(s.x, s.y, tgt.x, tgt.y) > 1) continue;
+          if (hdist(s.x, s.y, tgt.x, tgt.y) > 1) continue;
           const d = s.d.resist ? Math.round(amt / 2) : amt;
           const nm = name(s);
           const k = applyDmg(s, d);
@@ -420,7 +483,7 @@ const Combat = (() => {
         case 'area':
           for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
             let v = 0;
-            for (const s of alive()) if (U.cheb(s.x, s.y, x, y) <= 1) v += (s.side === side ? -1.3 : 1) * kv(s, s.d.resist ? amt / 2 : amt);
+            for (const s of alive()) if (hdist(s.x, s.y, x, y) <= 1) v += (s.side === side ? -1.3 : 1) * kv(s, s.d.resist ? amt / 2 : amt);
             consider(sp, { x, y }, v);
           }
           break;
@@ -449,16 +512,16 @@ const Combat = (() => {
   /* ---------- IA de combate ---------- */
   function distField(s, foes) {
     const df = new Map(), q = [];
-    for (const f of foes) for (const [dx, dy] of U.DIRS8) {
-      const x = f.x + dx, y = f.y + dy, k = x + ',' + y;
+    for (const f of foes) for (const [x, y] of nbrs(f.x, f.y)) {
+      const k = x + ',' + y;
       if (!inb(x, y) || df.has(k) || (blocked(x, y, s))) continue;
       df.set(k, 0); q.push([x, y]);
     }
     while (q.length) {
       const [x, y] = q.shift();
       const d = df.get(x + ',' + y);
-      for (const [dx, dy] of U.DIRS8) {
-        const nx = x + dx, ny = y + dy, k = nx + ',' + ny;
+      for (const [nx, ny] of nbrs(x, y)) {
+        const k = nx + ',' + ny;
         if (df.has(k) || blocked(nx, ny, s)) continue;
         df.set(k, d + 1); q.push([nx, ny]);
       }
@@ -482,8 +545,7 @@ const Combat = (() => {
     const rm = reach(s);
     let best = null;
     for (const t of foes) {
-      for (const [dx, dy] of U.DIRS8) {
-        const cx = t.x + dx, cy = t.y + dy;
+      for (const [cx, cy] of nbrs(t.x, t.y)) {
         const e = rm.get(cx + ',' + cy);
         if (!e) continue;
         const d = ev(s, t, { melee: true, charge: e.d });
@@ -503,8 +565,8 @@ const Combat = (() => {
     let bc = null;
     for (const e of rm.values()) {
       let d;
-      if (df) d = df.has(e.x + ',' + e.y) ? df.get(e.x + ',' + e.y) : 100 + Math.min(...foes.map(f => U.cheb(f.x, f.y, e.x, e.y)));
-      else d = Math.min(...foes.map(f => U.cheb(f.x, f.y, e.x, e.y)));
+      if (df) d = df.has(e.x + ',' + e.y) ? df.get(e.x + ',' + e.y) : 100 + Math.min(...foes.map(f => hdist(f.x, f.y, e.x, e.y)));
+      else d = Math.min(...foes.map(f => hdist(f.x, f.y, e.x, e.y)));
       const sc = d * 10 + e.d * 0.1;
       if (!bc || sc < bc.sc) bc = { e, sc };
     }
@@ -544,33 +606,57 @@ const Combat = (() => {
         defend: document.getElementById('cbDefend'), auto: document.getElementById('cbAuto'),
         retreat: document.getElementById('cbRetreat'),
       },
-      turn: null, hover: null, intent: null, running: false,
+      card: document.getElementById('cbCard'),
+      turn: null, hover: null, intent: null, running: false, mouse: null, pin: null, qHover: null, tipAt: 0,
     };
     v.ctx = v.cv.getContext('2d');
     const cellFromEvent = e => {
       const r = v.cv.getBoundingClientRect();
-      const mx = (e.clientX - r.left) * v.cv.width / r.width, my = (e.clientY - r.top) * v.cv.height / r.height - OY;
-      return { cx: Math.floor(mx / CS), cy: Math.floor(my / CS), mx, my };
+      const bx = r.left + v.cv.clientLeft, by = r.top + v.cv.clientTop;
+      const mx = (e.clientX - bx) * v.cv.width / v.cv.clientWidth / S, my = (e.clientY - by) * v.cv.height / v.cv.clientHeight / S;
+      const h = hexAt(mx, my);
+      return { cx: h ? h.x : -1, cy: h ? h.y : -1, mx, my };
     };
     window.addEventListener('resize', () => { if (v.running) layout(); });
     v.cv.addEventListener('mousemove', e => {
       const c = cellFromEvent(e);
       v.hover = c;
+      v.mouse = { x: e.clientX, y: e.clientY };
       v.intent = v.turn ? intent(c.cx, c.cy, c.mx, c.my) : null;
       updateHint();
-      v.cv.style.cursor = v.intent ? 'pointer' : 'default';
+      updateTip();
+      v.cv.style.cursor = cursorFor(v.intent);
     });
-    v.cv.addEventListener('mouseleave', () => { v.hover = null; v.intent = null; updateHint(); });
+    v.cv.addEventListener('mouseleave', () => { v.hover = null; v.intent = null; v.mouse = null; updateHint(); UI.hideTip('combat'); });
     v.cv.addEventListener('click', e => {
       if (!v.turn) return;
       const c = cellFromEvent(e);
       const it = intent(c.cx, c.cy, c.mx, c.my);
-      if (it) submit(it);
+      if (!it) return;
+      // Con confirmación: el primer clic sobre un enemigo lo marca y muestra el daño; el segundo ataca
+      if ((it.type === 'attack' || it.type === 'shoot') && UI.prefs.cbConfirm) {
+        const A = v.turn.armed;
+        if (!A || A.target !== it.target) { v.turn.armed = it; updateHint(); updateTip(); return; }
+      }
+      submit(it);
     });
     v.cv.addEventListener('contextmenu', e => {
       e.preventDefault();
-      if (v.turn && v.turn.mode === 'spell') { v.turn.mode = 'normal'; v.turn.spell = null; updateHint(); }
+      if (v.turn && v.turn.mode === 'spell') { v.turn.mode = 'normal'; v.turn.spell = null; updateHint(); return; }
+      const c = cellFromEvent(e);
+      const s = inb(c.cx, c.cy) ? at(c.cx, c.cy) : null;
+      if (s) { if (v.pin === s.uid) unpin(); else pinCard(s); return; }
+      unpin();
+      if (v.turn && v.turn.armed) { v.turn.armed = null; updateHint(); }
     });
+    v.root.addEventListener('mousedown', e => { if (e.button === 0) unpin(); });
+    v.queue.addEventListener('mousemove', e => {
+      const q = e.target.closest('[data-uid]');
+      const s = q && cb.stacks.find(x => x.uid === +q.dataset.uid && x.alive);
+      v.qHover = s ? s.uid : null;
+      if (s) UI.showTip(unitTip(s), e.clientX, e.clientY, 'cbq'); else UI.hideTip('cbq');
+    });
+    v.queue.addEventListener('mouseleave', () => { v.qHover = null; UI.hideTip('cbq'); });
     v.btn.wait.onclick = () => v.turn && v.turn.canWait && submit({ type: 'wait' });
     v.btn.defend.onclick = () => v.turn && submit({ type: 'defend' });
     v.btn.auto.onclick = () => v.turn && submit({ type: 'auto' });
@@ -588,9 +674,141 @@ const Combat = (() => {
       else if (k === 'd') v.btn.defend.click();
       else if (k === 'a') v.btn.auto.click();
       else if (k === 's') v.btn.spell.click();
-      else if (k === 'escape') { v.spellList.classList.add('hidden'); v.turn.mode = 'normal'; updateHint(); }
+      else if (k === 'escape') { v.spellList.classList.add('hidden'); v.turn.mode = 'normal'; v.turn.armed = null; unpin(); updateHint(); }
     });
     return v;
+  }
+
+  /* ---------- Ficha de tropa y vista previa del ataque ---------- */
+  const EFF_STAT = { att: 'ataque', def: 'defensa', spd: 'velocidad' };
+  /* Daño estimado, bajas y respuesta del rival para una intención de ataque */
+  function attackInfo(a, it) {
+    const t = it.target, ranged = it.type === 'shoot';
+    const r = dmgRange(a, t, ranged ? { ranged: true } : { melee: true, charge: it.moved });
+    const k1 = killsFor(t, r.min), k2 = killsFor(t, r.max);
+    let ret = null;
+    if (!ranged && !a.d.noRetal && t.retals > 0) {
+      const left = dmg => { const tot = totalHp(t) - dmg; return tot > 0 ? Math.ceil(tot / t.maxHp) : 0; };
+      const nHi = left(r.min), nLo = left(r.max);
+      if (nHi > 0) {
+        const hi = dmgRange(Object.assign({}, t, { n: nHi }), a, { melee: true }).max;
+        const lo = nLo > 0 ? dmgRange(Object.assign({}, t, { n: nLo }), a, { melee: true }).min : 0;
+        ret = { min: lo, max: hi };
+      }
+    }
+    const notes = [];
+    if (ranged && hdist(a.x, a.y, t.x, t.y) > RANGE) notes.push(`a más de ${RANGE} casillas: daño a la mitad`);
+    if (!ranged && a.d.shots && !a.d.noPenalty) notes.push('tirador cuerpo a cuerpo: daño a la mitad');
+    if (!ranged && a.d.charge && it.moved) notes.push(`carga: +${it.moved * 5}% de daño`);
+    if (a.d.double) notes.push('ataca dos veces');
+    if (!ranged && a.d.noRetal) notes.push('el enemigo no responde');
+    return { r, k1, k2, ret, notes };
+  }
+  /* Ataque que se está apuntando: el del ratón o el marcado con el primer clic */
+  function preview() {
+    const T = view && view.turn;
+    if (!T || T.mode !== 'normal') return null;
+    const it = view.intent;
+    if (it && (it.type === 'attack' || it.type === 'shoot')) return it;
+    if (T.armed && T.armed.target.alive) return T.armed;
+    return null;
+  }
+  function unitTip(s, full) {
+    const d = s.d, col = Game.ownerColor(cb.owners[s.side]);
+    const owner = cb.heroes[s.side] ? cb.heroes[s.side].name : Game.ownerName(cb.owners[s.side]);
+    const A = sAtt(s), Df = Math.round(sDef(s)), Sp = sSpd(s);
+    const mod = (v, b) => v !== b ? ` <span class="muted">(${b}${v > b ? '+' : '−'}${Math.abs(v - b)})</span>` : '';
+    const ab = Object.keys(D.ABIL).filter(k => d[k]).map(k => D.ABIL[k]);
+    let h = `<div class="tipHead">${Art.crImg(s.cid, 2, s.side === 1 ? 'flip' : '')}<b>${U.esc(d.name)} × ${s.n}</b></div>`;
+    h += `<div class="muted"><span class="pdot" style="background:${col}"></span>${U.esc(owner)} · nivel ${d.tier}${s === cb.active ? ' · <span style="color:#ffe27a">actúa ahora</span>' : ''}</div>`;
+    h += `<div class="bar hp"><div style="width:${Math.round(s.hpTop / s.maxHp * 100)}%"></div><span>Vida ${s.hpTop}/${s.maxHp} · total ${totalHp(s)}</span></div>`;
+    h += `<div class="uStats">
+      <span>${Art.statImg('att', 1)} Ataque <b>${A}</b>${mod(A, d.att)}</span>
+      <span>${Art.statImg('def', 1)} Defensa <b>${Df}</b>${mod(Df, d.def)}</span>
+      <span>${Art.uiImg('stat_att', 1)} Daño <b>${d.min}-${d.max}</b></span>
+      <span>${Art.uiImg('art_botas', 1)} Velocidad <b>${Sp}</b>${mod(Sp, d.spd)}</span>
+      ${d.shots ? `<span>${Art.spellImg('flecha', 1)} Disparos <b>${s.shots}/${d.shots}</b></span>` : ''}
+      <span>${Art.statImg('def', 1)} Respuestas <b>${s.retals}</b></span>
+    </div>`;
+    if (ab.length) h += `<div><i>${ab.join(' · ')}</i></div>`;
+    for (const e of s.effects) h += `<div style="color:${e.amt > 0 ? '#9fe3ff' : '#d9a0ff'}">${Art.spellImg(e.sp, 1)} ${D.SPELLS[e.sp].name}: ${e.amt > 0 ? '+' : ''}${e.amt} ${EFF_STAT[e.stat] || ''} · ${e.rounds} ronda${e.rounds === 1 ? '' : 's'}</div>`;
+    if (s.defending) h += `<div style="color:#9fe3ff">${Art.statImg('def', 1)} Defendiéndose: +30% defensa</div>`;
+    const pv = preview();
+    if (pv && pv.target === s && view.turn) {
+      const a = view.turn.s, I = attackInfo(a, pv);
+      h += `<hr><div style="color:#ff8a7a"><b>${pv.type === 'shoot' ? 'Disparo' : 'Ataque'} de ${U.esc(a.d.name)} × ${a.n}</b></div>`;
+      h += `<div>Daño estimado <b>${I.r.min}-${I.r.max}</b> · mueren <b>${I.k1 === I.k2 ? I.k1 : I.k1 + '-' + I.k2}</b></div>`;
+      if (I.ret) h += `<div>Responderá con ${I.ret.min}-${I.ret.max} de daño</div>`;
+      if (I.notes.length) h += `<div class="muted">${I.notes.join(' · ')}</div>`;
+      if (UI.prefs.cbConfirm) h += `<div class="muted">${view.turn.armed && view.turn.armed.target === s ? 'Clic otra vez para confirmar' : 'Clic para apuntar'}</div>`;
+    }
+    if (full) h += `<div class="muted small">Clic derecho o Esc para cerrar</div>`;
+    return h;
+  }
+  /* Ficha que sigue al ratón al pasar sobre una tropa */
+  function updateTip() {
+    if (!view) return;
+    view.tipAt = performance.now();
+    const H = view.hover;
+    const s = H && view.mouse && inb(H.cx, H.cy) ? at(H.cx, H.cy) : null;
+    if (!s || view.pin === s.uid) { UI.hideTip('combat'); return; }
+    // la ficha va al lado contrario del ataque para no tapar la casilla desde la que se ataca
+    const pv = preview();
+    let left = false;
+    if (pv && pv.target === s && view.turn) {
+      const src = pv.type === 'attack' ? pv.from : view.turn.s;
+      left = hcx(src.x, src.y) > hcx(s.x, s.y);
+    }
+    UI.showTipAt(unitTip(s), cellRect(s), 'combat', left);
+  }
+  /* Rectángulo en pantalla de la casilla de una tropa */
+  function cellRect(s) {
+    const r = view.cv.getBoundingClientRect(), k = view.cv.clientWidth / view.cv.width;
+    return { x: r.left + view.cv.clientLeft + hx0(s.x, s.y) * S * k, y: r.top + view.cv.clientTop + hy0(s.y) * S * k, w: HXW * S * k, h: HXH * S * k };
+  }
+  /* Ficha fija junto a la tropa (clic derecho) */
+  function pinCard(s) {
+    view.pin = s.uid;
+    UI.hideTip('combat');
+    refreshCard();
+  }
+  function unpin() {
+    if (!view || view.pin == null) return;
+    view.pin = null;
+    view.card.classList.add('hidden');
+    view.cardHtml = null;
+  }
+  function refreshCard() {
+    const s = cb.stacks.find(x => x.uid === view.pin);
+    if (!s || !s.alive) { unpin(); return; }
+    const html = unitTip(s, true);
+    const c = view.card;
+    if (view.cardHtml !== html) { c.innerHTML = html; view.cardHtml = html; }
+    c.classList.remove('hidden');
+    const R0 = cellRect(s);
+    let left = R0.x + R0.w + 10;
+    if (left + c.offsetWidth > window.innerWidth - 6) left = R0.x - c.offsetWidth - 10;
+    const top = U.clamp(R0.y, 4, Math.max(4, window.innerHeight - c.offsetHeight - 4));
+    c.style.left = Math.max(4, left) + 'px'; c.style.top = top + 'px';
+  }
+  /* Cursor de espada o de arco al apuntar a un enemigo */
+  const cursors = {};
+  function cursorFor(it) {
+    if (!it) return 'default';
+    const key = it.type === 'shoot' ? 'shoot' : it.type === 'attack' ? 'attack' : null;
+    if (!key) return 'pointer';
+    if (!cursors[key]) {
+      const src = Art.trim(key === 'shoot' ? Art.spell('flecha') : Art.stat('att'));
+      const s = Math.max(1, Math.floor(30 / Math.max(src.width, src.height)));
+      const c = document.createElement('canvas'); c.width = src.width * s + 2; c.height = src.height * s + 2;
+      const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+      // contorno oscuro para que se vea sobre cualquier terreno
+      for (const [ox, oy] of [[0, 1], [2, 1], [1, 0], [1, 2]]) x.drawImage(src, ox, oy, src.width * s, src.height * s);
+      x.globalCompositeOperation = 'source-in'; x.fillStyle = '#1b1426'; x.fillRect(0, 0, c.width, c.height);
+      x.globalCompositeOperation = 'source-over'; x.drawImage(src, 1, 1, src.width * s, src.height * s);
+      cursors[key] = `url(${c.toDataURL()}) ${Math.round(c.width / 2)} ${Math.round(c.height / 2)}, crosshair`;
+    }
+    return cursors[key];
   }
   function submit(a) {
     const t = view.turn;
@@ -602,7 +820,7 @@ const Combat = (() => {
   }
   function humanInput(s, canWait) {
     return new Promise(resolve => {
-      view.turn = { s, canWait, resolve, reach: reach(s), mode: 'normal', spell: null };
+      view.turn = { s, canWait, resolve, reach: reach(s), mode: 'normal', spell: null, armed: null };
       if (view.hover) view.intent = intent(view.hover.cx, view.hover.cy, view.hover.mx, view.hover.my);
       updateButtons(); updateHint(); renderQueue(); renderSides();
     });
@@ -623,18 +841,18 @@ const Combat = (() => {
     if (t && t.side !== s.side) {
       if (canShoot(s)) return { type: 'shoot', target: t };
       const cands = [];
-      for (const [dx, dy] of U.DIRS8) {
-        const x = t.x + dx, y = t.y + dy;
+      for (const [x, y] of nbrs(t.x, t.y)) {
         if (x === s.x && y === s.y) cands.push({ x, y, d: 0 });
         else { const e = T.reach.get(x + ',' + y); if (e) cands.push({ x, y, d: e.d }); }
       }
       if (!cands.length) return null;
-      const ox = mx / CS - (cx + 0.5), oy = my / CS - (cy + 0.5);
-      const pdx = ox > 0.17 ? 1 : ox < -0.17 ? -1 : 0, pdy = oy > 0.17 ? 1 : oy < -0.17 ? -1 : 0;
-      let pick = cands.find(c => c.x === cx + pdx && c.y === cy + pdy);
-      if (!pick) {
-        const d2 = c => ((c.x + 0.5) * CS - mx) ** 2 + ((c.y + 0.5) * CS - my) ** 2;
-        pick = cands.sort((a, b) => d2(a) - d2(b))[0];
+      // el lado del ataque es el vecino en la dirección en que apunta el ratón desde el centro del objetivo
+      const vx = mx - hcx(t.x, t.y), vy = my - hcy(t.y), vl = Math.hypot(vx, vy);
+      let pick;
+      if (vl < 4) pick = cands.slice().sort((a, b) => a.d - b.d)[0];
+      else {
+        const sc = c => ((hcx(c.x, c.y) - hcx(t.x, t.y)) * vx + (hcy(c.y) - hcy(t.y)) * vy) / Math.hypot(hcx(c.x, c.y) - hcx(t.x, t.y), hcy(c.y) - hcy(t.y));
+        pick = cands.slice().sort((a, b) => sc(b) - sc(a))[0];
       }
       return { type: 'attack', target: t, from: { x: pick.x, y: pick.y }, moved: pick.d };
     }
@@ -649,14 +867,19 @@ const Combat = (() => {
     if (T && it) {
       if (it.type === 'move') html = `${Art.uiImg('ui_move', 2)} Mover ${cr(T.s, T.s.side)} ${U.esc(T.s.d.name)} aquí`;
       else if (it.type === 'shoot' || it.type === 'attack') {
-        const r = dmgRange(T.s, it.target, it.type === 'shoot' ? { ranged: true } : { melee: true, charge: it.moved });
-        const k1 = killsFor(it.target, r.min), k2 = killsFor(it.target, r.max);
-        html = `${Art.uiImg(it.type === 'shoot' ? 'sp_flecha' : 'stat_att', 2)} ${it.type === 'shoot' ? 'Disparar a' : 'Atacar a'} ${cr(it.target, it.target.side)} ${U.esc(it.target.d.name)}: ${r.min}-${r.max} de daño (mueren ${k1 === k2 ? k1 : k1 + '-' + k2})`;
+        const I = attackInfo(T.s, it);
+        const armed = T.armed && T.armed.target === it.target;
+        html = `${Art.uiImg(it.type === 'shoot' ? 'sp_flecha' : 'stat_att', 2)} ${it.type === 'shoot' ? 'Disparar a' : 'Atacar a'} ${cr(it.target, it.target.side)} ${U.esc(it.target.d.name)}: ${I.r.min}-${I.r.max} de daño (mueren ${I.k1 === I.k2 ? I.k1 : I.k1 + '-' + I.k2})${I.ret ? ` · responde ${I.ret.min}-${I.ret.max}` : ''}`
+          + (UI.prefs.cbConfirm ? ` <span class="hintKey">${armed ? 'clic otra vez para confirmar' : 'clic para apuntar'}</span>` : '');
       } else if (it.type === 'cast') {
         const S = D.SPELLS[it.spell];
         html = `${Art.spellImg(it.spell, 2)} Lanzar ${S.name}` + (it.target.d ? ` sobre ${cr(it.target, it.target.side)} ${U.esc(it.target.d.name)}` : '');
       }
     } else if (T && T.mode === 'spell') html = `${Art.spellImg(T.spell, 2)} Elige el objetivo de ${D.SPELLS[T.spell].name} (clic derecho para cancelar)`;
+    else if (T && T.armed && T.armed.target.alive) {
+      const I = attackInfo(T.s, T.armed);
+      html = `${Art.uiImg('stat_att', 2)} Objetivo: ${cr(T.armed.target, T.armed.target.side)} ${U.esc(T.armed.target.d.name)} · ${I.r.min}-${I.r.max} de daño <span class="hintKey">clic sobre él para atacar · clic derecho para cancelar</span>`;
+    }
     else if (T) html = `Turno de ${cr(T.s, T.s.side)} ${U.esc(name(T.s))}: mueve, ataca o elige una acción`;
     else if (view.hover && inb(view.hover.cx, view.hover.cy)) {
       const s = at(view.hover.cx, view.hover.cy);
@@ -716,14 +939,14 @@ const Combat = (() => {
     if (cb.active) list.push(cb.active);
     for (const s of cb.pending) if (s.alive && s !== cb.active) list.push(s);
     for (const s of cb.waitList.slice().reverse()) if (s.alive && s !== cb.active) list.push(s);
-    view.queue.innerHTML = list.slice(0, 14).map((s, i) => `<div class="qItem ${i === 0 ? 'act' : ''}" style="border-color:${Game.ownerColor(cb.owners[s.side])}" data-tip="${U.esc(name(s))}">${Art.crImg(s.cid, 2, s.side === 1 ? 'flip' : '')}<small>${s.n}</small></div>`).join('');
+    view.queue.innerHTML = list.slice(0, 14).map((s, i) => `<div class="qItem ${i === 0 ? 'act' : ''}" style="border-color:${Game.ownerColor(cb.owners[s.side])}" data-uid="${s.uid}">${Art.crImg(s.cid, 2, s.side === 1 ? 'flip' : '')}<small>${s.n}</small></div>`).join('');
   }
   function renderLog() { view.logEl.innerHTML = cb.log.slice(-6).map(l => `<div>${U.esc(l)}</div>`).join(''); view.logEl.scrollTop = 1e6; }
   /* Escala entera del pixel art según el espacio disponible */
   function layout() {
-    const k = U.clamp(Math.floor(Math.min((window.innerWidth - (window.innerWidth > 900 ? 420 : 24)) / (W * 16), (window.innerHeight - 250) / (H * 16 + TOPA))), 2, 6);
-    AS = k; CS = 16 * k; OY = TOPA * k;
-    view.cv.width = W * CS; view.cv.height = H * CS + OY;
+    const availW = window.innerWidth - (window.innerWidth > 900 ? 420 : 24), availH = window.innerHeight - 240;
+    S = U.clamp(Math.floor(Math.min(availW / BW, availH / BH)), 1, 4);
+    view.cv.width = BW * S; view.cv.height = BH * S;
     view.cv.style.width = view.cv.width + 'px'; view.cv.style.height = view.cv.height + 'px';
   }
   const SKY = [
@@ -734,40 +957,49 @@ const Combat = (() => {
     ['#6f8a7c', '#849e90', '#9ab2a4', '#5e7a6a', '#3d5638'],
     ['#2a1214', '#4a1c1a', '#7a2c1e', '#4a2420', '#2a1a18'],
   ];
+  /* Fondo a doble resolución: cielo con tramado, colinas, terreno y la rejilla hexagonal */
   function buildBackground() {
     const t = cb.terrain === D.WATER ? 0 : cb.terrain;
-    const AW = W * 16, AH = H * 16 + TOPA;
+    const AW = BW, AH = BH;
     const c = document.createElement('canvas'); c.width = AW; c.height = AH;
     const x = c.getContext('2d');
     const img = x.createImageData(AW, AH);
     const seed = U.ri(1, 999);
-    Art.paintTerrain(img, AW, AH, () => t, seed);
+    Art.paintTerrain(img, AW, AH, () => t, seed, 2);
     const d = img.data;
-    const set = (px, py, col, f) => { const o = (py * AW + px) * 4; d[o] = col[0] * (f || 1); d[o + 1] = col[1] * (f || 1); d[o + 2] = col[2] * (f || 1); d[o + 3] = 255; };
-    const S = SKY[t].map(Art.rgb);
+    const set = (px, py, col) => { const o = (py * AW + px) * 4; d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255; };
+    const SK = SKY[t].map(Art.rgb);
     const BAY = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
     for (let py = 0; py < TOPA; py++) for (let px = 0; px < AW; px++) {
       const v = py / TOPA * 3 + (BAY[(px & 3) + (py & 3) * 4] / 16 - 0.5);
-      set(px, py, S[U.clamp(Math.floor(v), 0, 2)]);
+      set(px, py, SK[U.clamp(Math.floor(v), 0, 2)]);
     }
     for (let px = 0; px < AW; px++) {
-      const far = Math.round(9 + Art.vnoise(px, 0, 18, seed) * 9), near = Math.round(3 + Art.vnoise(px, 3, 9, seed + 1) * 6);
-      for (let py = TOPA - far; py < TOPA; py++) set(px, py, S[3]);
-      for (let py = TOPA - near; py < TOPA; py++) set(px, py, S[4]);
+      const far = Math.round(16 + Art.vnoise(px, 0, 36, seed) * 16), near = Math.round(5 + Art.vnoise(px, 3, 17, seed + 1) * 11);
+      for (let py = TOPA - far; py < TOPA; py++) set(px, py, SK[3]);
+      if (TOPA - far >= 0) set(px, TOPA - far, Art.rgb(Art.darker(SKY[t][3], 1.12)));
+      for (let py = TOPA - near; py < TOPA; py++) set(px, py, SK[4]);
     }
-    // casillas: damero suave y bordes punteados
+    // tablero: fuera de los hexágonos más oscuro, bordes de casilla y un sombreado de tres tonos
+    const TONE = [1, 0.975, 0.95];
     for (let py = TOPA; py < AH; py++) for (let px = 0; px < AW; px++) {
-      const cx = px >> 4, cy = (py - TOPA) >> 4, lx = px & 15, ly = (py - TOPA) & 15;
-      const o = (py * AW + px) * 4;
-      let f = (cx + cy) % 2 ? 0.95 : 1;
-      if ((lx === 0 || ly === 0) && ((px + py) & 1)) f *= 0.82;
-      if (py < TOPA + 2) f *= 0.7;
+      const i = py * AW + px, o = i * 4, id = IDMAP[i];
+      let f;
+      if (id < 0) f = 0.62;
+      else {
+        const r = px + 1 < AW ? IDMAP[i + 1] : -1, b = py + 1 < AH ? IDMAP[i + AW] : -1;
+        const l = px > 0 ? IDMAP[i - 1] : -1, tp = IDMAP[i - AW];
+        const hx = id % W, hy = (id / W) | 0;
+        f = TONE[((cube(hx, hy) - hy) % 3 + 3) % 3];
+        if (r !== id || b !== id || l < 0 || tp < 0) f *= 0.8;
+      }
+      if (py < TOPA + 2) f *= 0.72;
       d[o] *= f; d[o + 1] *= f; d[o + 2] *= f;
     }
     x.putImageData(img, 0, 0);
     if (cb.castle) {
-      const cs = Art.castle(cb.castle.fac, cb.owners[1]);
-      x.drawImage(cs, AW - cs.width - 4, TOPA - cs.height + 8);
+      const cs = Art.hi(Art.castle(cb.castle.fac, cb.owners[1]));
+      x.drawImage(cs, AW - cs.width - 8, TOPA - cs.height + 16);
     }
     return c;
   }
@@ -782,87 +1014,169 @@ const Combat = (() => {
     view.bg = buildBackground();
     cb.fx = [];
     view.turn = null; view.hover = null; view.intent = null;
-    for (const s of cb.stacks) { s.px = s.x; s.py = s.y; }
     const L = cb.heroes[0] ? cb.heroes[0].name : sideName(0), Rr = cb.heroes[1] ? cb.heroes[1].name : (cb.castle ? cb.castle.name : 'Criaturas neutrales');
     view.title.innerHTML = `${Art.uiImg('stat_att', 2)} ${U.esc(L)} contra ${U.esc(Rr)}`;
     view.root.classList.remove('hidden');
     renderSides(); renderLog(); renderQueue(); updateButtons(); updateHint();
     view.running = true;
-    const frame = () => { if (!view.running) return; drawCombat(); requestAnimationFrame(frame); };
+    const frame = () => {
+      if (!view.running) return;
+      drawCombat();
+      // las tropas cambian aunque el ratón no se mueva: refrescar fichas de vez en cuando
+      const now = performance.now();
+      if (now - view.tipAt > 150) {
+        if (view.mouse) updateTip(); else view.tipAt = now;
+        if (view.pin != null) refreshCard();
+      }
+      requestAnimationFrame(frame);
+    };
     requestAnimationFrame(frame);
   }
   function closeView() {
     view.running = false;
     view.turn = null;
+    view.mouse = null; view.qHover = null;
+    unpin();
+    UI.hideTip('combat'); UI.hideTip('cbq');
     view.spellList.classList.add('hidden');
     view.root.classList.add('hidden');
   }
 
-  /* ---------- Animaciones ---------- */
-  function tween(s, x0, y0, x1, y1, ms) {
-    s.anim = { x0, y0, x1, y1, t0: performance.now(), ms };
+  /* ---------- Animaciones (en píxeles de arte del tablero) ---------- */
+  const ctr = (x, y) => ({ x: hcx(x, y), y: hcy(y) });
+  function tween(s, a, b, ms) {
+    s.anim = { x0: a.x, y0: a.y, x1: b.x, y1: b.y, t0: performance.now(), ms };
     return U.sleep(ms).then(() => { s.anim = null; });
   }
   async function animMove(s, path) {
     renderQueue();
-    let px = s.x, py = s.y;
+    let cur = ctr(s.x, s.y);
     if (s.d.fly) {
       const p = path[path.length - 1];
-      await tween(s, px, py, p.x, p.y, (180 + 40 * U.cheb(px, py, p.x, p.y)) * speedMul());
+      await tween(s, cur, ctr(p.x, p.y), (180 + 40 * hdist(s.x, s.y, p.x, p.y)) * speedMul());
       return;
     }
-    for (const p of path) { await tween(s, px, py, p.x, p.y, 120 * speedMul()); px = p.x; py = p.y; }
+    for (const p of path) { const nx = ctr(p.x, p.y); await tween(s, cur, nx, 120 * speedMul()); cur = nx; }
   }
   async function animLunge(a, t) {
     renderQueue();
-    const dx = (t.x - a.x) * 0.35, dy = (t.y - a.y) * 0.35;
-    await tween(a, a.x, a.y, a.x + dx, a.y + dy, 110 * speedMul());
-    await tween(a, a.x + dx, a.y + dy, a.x, a.y, 110 * speedMul());
+    const A = ctr(a.x, a.y), B = ctr(t.x, t.y), M = { x: A.x + (B.x - A.x) * 0.35, y: A.y + (B.y - A.y) * 0.35 };
+    await tween(a, A, M, 110 * speedMul());
+    await tween(a, M, A, 110 * speedMul());
   }
   async function animShot(a, t) {
     renderQueue();
-    cb.fx.push({ kind: 'shot', x0: a.x + 0.5, y0: a.y + 0.5, x1: t.x + 0.5, y1: t.y + 0.5, t0: performance.now(), ms: 260 * speedMul() });
+    cb.fx.push({ kind: 'shot', x0: hcx(a.x, a.y), y0: hcy(a.y) - 8, x1: hcx(t.x, t.y), y1: hcy(t.y) - 8, t0: performance.now(), ms: 260 * speedMul() });
     await wait(260);
   }
-  function fxText(s, text, color) { if (cb.fx) cb.fx.push({ kind: 'text', x: s.x + 0.5, y: s.y, text, color, t0: performance.now(), ms: 1100 }); }
+  function fxText(s, text, color) { if (cb.fx) cb.fx.push({ kind: 'text', x: hcx(s.x, s.y), y: hcy(s.y) - 24, text, color, t0: performance.now(), ms: 1100 }); }
   function fxFlash(s) { if (cb.fx) cb.fx.push({ kind: 'flash', uid: s.uid, t0: performance.now(), ms: 280 }); }
-  function fxBurst(x, y, icon, area) { if (cb.fx) cb.fx.push({ kind: 'burst', x: x + 0.5, y: y + 0.5, icon, area, t0: performance.now(), ms: 700 }); }
+  function fxBurst(x, y, icon, area) { if (cb.fx) cb.fx.push({ kind: 'burst', x: hcx(x, y), y: hcy(y), icon, area, t0: performance.now(), ms: 700 }); }
 
   /* ---------- Dibujo (pixel art) ---------- */
-  function cellBrackets(ctx, cx, cy, col) {
-    const k = AS, x = cx * CS, y = OY + cy * CS, L = 4 * k;
-    ctx.fillStyle = col;
-    ctx.fillRect(x + k, y + k, L, k); ctx.fillRect(x + k, y + k, k, L);
-    ctx.fillRect(x + CS - k - L, y + k, L, k); ctx.fillRect(x + CS - 2 * k, y + k, k, L);
-    ctx.fillRect(x + k, y + CS - 2 * k, L, k); ctx.fillRect(x + k, y + CS - k - L, k, L);
-    ctx.fillRect(x + CS - k - L, y + CS - 2 * k, L, k); ctx.fillRect(x + CS - 2 * k, y + CS - k - L, k, L);
+  function hexDraw(ctx, x, y, col, outline) {
+    ctx.drawImage(hexShape(col, outline), hx0(x, y) * S, hy0(y) * S, HXW * S, HXH * S);
   }
-  function cellFill(ctx, cx, cy, col) { ctx.fillStyle = col; ctx.fillRect(cx * CS + AS, OY + cy * CS + AS, CS - 2 * AS, CS - 2 * AS); }
+  /* Flecha pixel art (en píxeles de arte) desde la casilla de ataque hasta el objetivo */
+  const arrowCache = new Map();
+  function arrowShape(x0, y0, x1, y1, dashed) {
+    const key = [x0, y0, x1, y1, dashed ? 1 : 0].join(',');
+    let sh = arrowCache.get(key);
+    if (sh) return sh;
+    const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+    const HEAD = 12, HWD = 8, SW = 2.3;
+    const inside = (px, py) => {
+      const rx = px + 0.5 - x0, ry = py + 0.5 - y0;
+      const al = rx * ux + ry * uy, pe = Math.abs(rx * uy - ry * ux);
+      if (al < 0 || al > L) return false;
+      if (al > L - HEAD) return pe <= HWD * (L - al) / HEAD + 0.5;
+      return pe <= SW && (!dashed || (L - HEAD - al) % 12 < 7);
+    };
+    const x_0 = Math.floor(Math.min(x0, x1)) - 12, x_1 = Math.ceil(Math.max(x0, x1)) + 12;
+    const y_0 = Math.floor(Math.min(y0, y1)) - 12, y_1 = Math.ceil(Math.max(y0, y1)) + 12;
+    const fill = new Set();
+    for (let py = y_0; py <= y_1; py++) for (let px = x_0; px <= x_1; px++) if (inside(px, py)) fill.add(px + ',' + py);
+    const pts = [...fill].map(p => p.split(',').map(Number)), out = [], hl = [];
+    for (let py = y_0; py <= y_1; py++) for (let px = x_0; px <= x_1; px++) {
+      if (fill.has(px + ',' + py)) { if (!fill.has(px + ',' + (py - 1))) hl.push([px, py]); continue; }
+      if (U.DIRS8.some(([ox, oy]) => fill.has((px + ox) + ',' + (py + oy)))) out.push([px, py]);
+    }
+    sh = { fill: pts, out, hl };
+    if (arrowCache.size > 300) arrowCache.clear();
+    arrowCache.set(key, sh);
+    return sh;
+  }
+  function drawArrow(ctx, fx, fy, tx, ty, ranged, now) {
+    const x0c = hcx(fx, fy), y0c = hcy(fy), x1c = hcx(tx, ty), y1c = hcy(ty);
+    const L = Math.hypot(x1c - x0c, y1c - y0c) || 1, ux = (x1c - x0c) / L, uy = (y1c - y0c) / L;
+    const bob = (Math.floor(now / 280) % 2) * 2;   // vaivén hacia el objetivo
+    const a = ranged ? 16 : 3, b = (ranged ? 12 : 6) - bob;
+    const sh = arrowShape(Math.round(x0c + ux * (a + bob)), Math.round(y0c + uy * (a + bob)), Math.round(x1c - ux * b), Math.round(y1c - uy * b), ranged);
+    ctx.fillStyle = '#1b1426';
+    for (const [px, py] of sh.out) ctx.fillRect(px * S, py * S, S, S);
+    ctx.fillStyle = '#e8402e';
+    for (const [px, py] of sh.fill) ctx.fillRect(px * S, py * S, S, S);
+    ctx.fillStyle = '#ff9a7a';
+    for (const [px, py] of sh.hl) ctx.fillRect(px * S, py * S, S, S);
+  }
+  /* Cartel con el daño estimado y las bajas sobre el objetivo */
+  function drawDmgLabel(ctx, a, it) {
+    const I = attackInfo(a, it), t = it.target;
+    const fs = Math.max(2, Math.round(S * 1.5));
+    const l1 = `${I.r.min}-${I.r.max}`, l2 = `†${I.k1 === I.k2 ? I.k1 : I.k1 + '-' + I.k2}`;
+    const ic = Art.hi(Art.trim(Art.stat('att'))), is = S;
+    const iw = ic.width * is;
+    const tw = Math.max(Art.textWidth(l1, fs), Art.textWidth(l2, fs));
+    const pad = 2 * fs, bw = pad * 3 + iw + tw, bh = pad * 2 + 12 * fs;
+    const sprH = Art.hi(Art.creature(t.cid)).height * S, bottom = Math.round(hcy(t.y) + 11) * S;
+    const from = it.type === 'attack' ? it.from : null;
+    let by = bottom - sprH - bh - 2 * S;
+    // si el ataque llega desde arriba, el cartel va debajo para no tapar la flecha
+    if ((from && from.y < t.y) || by < S) {
+      const below = (hy0(t.y) + HXH + 2) * S;
+      by = below + bh + S <= view.cv.height ? below : Math.max(S, by);
+    }
+    const bx = U.clamp(Math.round(hcx(t.x, t.y) * S - bw / 2), 2 * S, view.cv.width - bw - 2 * S);
+    ctx.fillStyle = '#1b1426'; ctx.fillRect(bx - S, by - S, bw + 2 * S, bh + 2 * S);
+    ctx.fillStyle = '#ff5a4a'; ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = '#2a1820'; ctx.fillRect(bx + S, by + S, bw - 2 * S, bh - 2 * S);
+    Art.draw(ctx, ic, bx + pad + iw / 2, by + bh / 2, is, { center: true });
+    const tx = bx + pad * 2 + iw;
+    Art.text(ctx, l1, tx, by + pad, fs, '#fff4c0');
+    Art.text(ctx, l2, tx, by + pad + 7 * fs, fs, '#ff9b8a');
+  }
   function drawCombat() {
-    const ctx = view.ctx, k = AS;
+    const ctx = view.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(view.bg, 0, 0, view.cv.width, view.cv.height);
     const T2 = view.turn;
-    if (T2 && T2.mode === 'normal') for (const e of T2.reach.values()) if (e.d > 0) cellFill(ctx, e.x, e.y, 'rgba(255,248,200,0.17)');
-    const it = view.intent;
+    if (T2 && T2.mode === 'normal') for (const e of T2.reach.values()) if (e.d > 0) hexDraw(ctx, e.x, e.y, '#fff8c82e');
+    const it = view.intent, pv = preview();
     let targetUid = null, targetCol = null;
     if (it) {
-      if (it.type === 'move') { cellFill(ctx, it.x, it.y, 'rgba(140,255,140,0.28)'); cellBrackets(ctx, it.x, it.y, '#9cff8a'); }
-      if (it.type === 'attack') { cellFill(ctx, it.from.x, it.from.y, 'rgba(140,255,140,0.3)'); cellBrackets(ctx, it.from.x, it.from.y, '#9cff8a'); targetUid = it.target.uid; targetCol = '#ff5a4a'; }
-      if (it.type === 'shoot') { targetUid = it.target.uid; targetCol = '#ff5a4a'; }
+      if (it.type === 'move') { hexDraw(ctx, it.x, it.y, '#8cff8c48'); hexDraw(ctx, it.x, it.y, '#9cff8a', true); }
       if (it.type === 'cast') {
-        if (D.SPELLS[it.spell].target === 'cell') { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inb(it.target.x + dx, it.target.y + dy)) cellFill(ctx, it.target.x + dx, it.target.y + dy, 'rgba(170,120,255,0.3)'); }
-        else if (it.target.uid) { targetUid = it.target.uid; targetCol = '#c58cff'; }
+        if (D.SPELLS[it.spell].target === 'cell') {
+          hexDraw(ctx, it.target.x, it.target.y, '#aa78ff50');
+          for (const [x, y] of nbrs(it.target.x, it.target.y)) if (inb(x, y)) hexDraw(ctx, x, y, '#aa78ff50');
+        } else if (it.target.uid) { targetUid = it.target.uid; targetCol = '#c58cff'; }
       }
     }
-    if (cb.active) cellBrackets(ctx, cb.active.x, cb.active.y, '#ffe27a');
+    if (pv) {
+      if (pv.type === 'attack') { hexDraw(ctx, pv.from.x, pv.from.y, '#8cff8c4d'); hexDraw(ctx, pv.from.x, pv.from.y, '#9cff8a', true); }
+      hexDraw(ctx, pv.target.x, pv.target.y, '#ff321e5a');
+      hexDraw(ctx, pv.target.x, pv.target.y, '#ff5a4a', true);
+      targetUid = pv.target.uid; targetCol = '#ff5a4a';
+    }
+    if (cb.active) hexDraw(ctx, cb.active.x, cb.active.y, '#ffe27a', true);
+    if (view.qHover != null) { const q = cb.stacks.find(x => x.uid === view.qHover && x.alive); if (q) hexDraw(ctx, q.x, q.y, '#ffffff', true); }
     const now = performance.now();
     const items = [];
-    for (const key of cb.obst) { const [ox, oy] = key.split(',').map(Number); items.push({ y: oy, kind: 'o', key, x: ox }); }
-    for (const s of cb.stacks) if (!s.alive && !at(s.x, s.y)) items.push({ y: s.y - 0.01, kind: 'g', s });
+    for (const key of cb.obst) { const [ox, oy] = key.split(',').map(Number); items.push({ y: hcy(oy), kind: 'o', key, x: ox, cy: oy }); }
+    for (const s of cb.stacks) if (!s.alive && !at(s.x, s.y)) items.push({ y: hcy(s.y) - 0.1, kind: 'g', s });
     for (const s of alive()) {
-      let px = s.x, py = s.y;
+      let px = hcx(s.x, s.y), py = hcy(s.y);
       if (s.anim) {
         const t = U.clamp((now - s.anim.t0) / s.anim.ms, 0, 1);
         px = s.anim.x0 + (s.anim.x1 - s.anim.x0) * t; py = s.anim.y0 + (s.anim.y1 - s.anim.y0) * t;
@@ -870,91 +1184,111 @@ const Combat = (() => {
       items.push({ y: py, kind: 's', s, px, py });
     }
     items.sort((a, b) => a.y - b.y);
-    const snap = v => Math.round(v / k) * k;
+    const sc = v => Math.round(v) * S;   // de píxeles de arte a pantalla, alineado a la rejilla de arte
+    const shadowHi = Art.hi(Art.shadow(14, 4));
     for (const itm of items) {
       if (itm.kind === 'o') {
-        const sp = obstSprite(itm.key);
-        Art.draw(ctx, Art.shadow(14, 4), (itm.x + 0.5) * CS, OY + (itm.y + 1) * CS - 4 * k, k, { center: true });
-        Art.draw(ctx, sp, (itm.x + 0.5) * CS, OY + (itm.y + 1) * CS - 2 * k, k);
+        const X = sc(hcx(itm.x, itm.cy)), Y = sc(hcy(itm.cy) + 12);
+        Art.draw(ctx, shadowHi, X, Y - 4 * S, S, { center: true });
+        Art.draw(ctx, Art.hi(obstSprite(itm.key)), X, Y, S);
         continue;
       }
       if (itm.kind === 'g') {
-        Art.draw(ctx, Art.spr('grave'), (itm.s.x + 0.5) * CS, OY + (itm.s.y + 1) * CS - 5 * k, k, { alpha: 0.6 });
+        Art.draw(ctx, Art.hi(Art.spr('grave')), sc(hcx(itm.s.x, itm.s.y)), sc(hcy(itm.s.y) + 9), S, { alpha: 0.6 });
         continue;
       }
       const { s, px, py } = itm;
-      const cx = snap((px + 0.5) * CS), bottom = snap(OY + (py + 1) * CS - 3 * k);
+      const cx = sc(px), bottom = sc(py + 11);
       const col = Game.ownerColor(cb.owners[s.side]);
-      Art.draw(ctx, Art.shadow(14, 4), cx, bottom - k, k, { center: true });
-      Art.draw(ctx, Art.ring(14, 4, col), cx, bottom - k, k, { center: true });
-      let spr = Art.creature(s.cid);
-      if (s.uid === targetUid) spr = Art.glow(spr, targetCol);
-      else if (s === cb.active) spr = Art.glow(spr, '#ffe27a');
+      Art.draw(ctx, shadowHi, cx, bottom - 3 * S, S, { center: true });
+      Art.draw(ctx, Art.hi(Art.ring(14, 4, col)), cx, bottom - 3 * S, S, { center: true });
+      const base = Art.hi(Art.creature(s.cid));
+      let spr = base;
+      if (s.uid === targetUid) spr = targetCol === '#ff5a4a' ? Art.tint(Art.glow(base, targetCol), '#ff2a1a', 0.42) : Art.glow(base, targetCol);
+      else if (s === cb.active) spr = Art.glow(base, '#ffe27a');
       const fl = cb.fx.find(f => f.kind === 'flash' && f.uid === s.uid && now - f.t0 < f.ms);
       const alpha = fl ? (Math.floor((now - fl.t0) / 60) % 2 ? 0.35 : 1) : null;
-      Art.draw(ctx, spr, cx, bottom + (spr !== Art.creature(s.cid) ? k : 0), k, { flip: s.side === 1, alpha });
-      // contador
-      const txt = String(s.n), fs = Math.max(2, Math.round(k / 2));
+      Art.draw(ctx, spr, cx, bottom + (spr !== base ? S : 0), S, { flip: s.side === 1, alpha });
+      // contador y vida, en el lado inferior derecho del hexágono
+      const hx = px - HXW / 2, hy = py - HXH / 2;
+      const txt = String(s.n), fs = S;
       const tw = Art.textWidth(txt, fs);
       const bw = tw + 4 * fs, bh = 9 * fs;
-      const bx = snap((px + 1) * CS - bw - k), by = snap(OY + (py + 1) * CS - bh - k);
-      ctx.fillStyle = '#1b1426'; ctx.fillRect(bx - fs, by - fs, bw + 2 * fs, bh + 2 * fs);
+      const bx = sc(hx + HXW - 2) - bw, by = sc(hy + 28) - bh;
+      ctx.fillStyle = '#1b1426'; ctx.fillRect(bx - S, by - S, bw + 2 * S, bh + 2 * S);
       ctx.fillStyle = Art.darker(col, 0.6); ctx.fillRect(bx, by, bw, bh);
-      ctx.fillStyle = Art.darker(col, 0.85); ctx.fillRect(bx, by, bw, fs);
+      ctx.fillStyle = Art.darker(col, 0.85); ctx.fillRect(bx, by, bw, S);
       Art.text(ctx, txt, bx + 2 * fs, by + 2 * fs, fs, '#ffffff');
-      // vida de la primera criatura
-      const hw = Math.round(CS * 0.4 / k) * k;
-      ctx.fillStyle = '#1b1426'; ctx.fillRect(snap(px * CS) + k, by + bh - 2 * k, hw + 2 * k, 3 * k);
-      ctx.fillStyle = '#4a2a2a'; ctx.fillRect(snap(px * CS) + 2 * k, by + bh - k, hw, k);
-      ctx.fillStyle = '#7dde6a'; ctx.fillRect(snap(px * CS) + 2 * k, by + bh - k, Math.max(k, Math.round(hw * s.hpTop / s.maxHp / k) * k), k);
-      // efectos
-      let ex = snap(px * CS) + 2 * k;
-      const isc = Math.max(1, Math.round(k * 0.75));
-      const es = Math.max(1, Math.floor(k / 3));
+      const hw = 12 * S, hb = sc(hx + 4);
+      ctx.fillStyle = '#1b1426'; ctx.fillRect(hb - S, by + bh - 3 * S, hw + 2 * S, 3 * S);
+      ctx.fillStyle = '#4a2a2a'; ctx.fillRect(hb, by + bh - 2 * S, hw, S);
+      ctx.fillStyle = '#7dde6a'; ctx.fillRect(hb, by + bh - 2 * S, Math.max(S, Math.round(hw * s.hpTop / s.maxHp / S) * S), S);
+      // efectos activos (iconos de hechizo) arriba a la izquierda
+      let ex = sc(hx + 3);
+      const ey = sc(hy + 6);
       for (const e of s.effects) {
-        const ic = Art.trim(Art.spell(e.sp)), bw = 15 * es + 2 * es;
-        ctx.fillStyle = '#1b1426'; ctx.fillRect(ex, snap(OY + py * CS) + k, bw, bw);
-        ctx.fillStyle = e.amt > 0 ? '#2c4a3a' : '#4a2c4a'; ctx.fillRect(ex + es, snap(OY + py * CS) + k + es, bw - 2 * es, bw - 2 * es);
-        Art.draw(ctx, ic, ex + bw / 2, snap(OY + py * CS) + k + bw / 2, es, { center: true });
-        ex += bw + es;
+        const ic = Art.trim(Art.spell(e.sp)), bwi = ic.width + 4;
+        ctx.fillStyle = '#1b1426'; ctx.fillRect(ex, ey, bwi, ic.height + 4);
+        ctx.fillStyle = e.amt > 0 ? '#2c4a3a' : '#4a2c4a'; ctx.fillRect(ex + 1, ey + 1, bwi - 2, ic.height + 2);
+        Art.draw(ctx, ic, ex + bwi / 2, ey + (ic.height + 4) / 2, 1, { center: true });
+        ex += bwi + 2;
       }
-      if (s.defending) Art.draw(ctx, Art.trim(Art.stat('def')), snap((px + 1) * CS) - 5 * k, snap(OY + py * CS + 5 * k), isc, { center: true });
+      if (s.defending) Art.draw(ctx, Art.hi(Art.trim(Art.stat('def'))), sc(hx + HXW - 7), sc(hy + 11), Math.max(1, S - 1), { center: true });
+    }
+    // ruta, flecha de ataque y daño estimado
+    const T3 = view.turn;
+    if (T3 && T3.mode === 'normal') {
+      const dest = pv && pv.type === 'attack' ? pv.from : it && it.type === 'move' ? it : null;
+      if (dest && !T3.s.d.fly && (dest.x !== T3.s.x || dest.y !== T3.s.y)) {
+        const path = pathFrom(T3.reach, dest.x, dest.y);
+        for (let i = 0; i < path.length - 1; i++) {
+          const p = path[i], x = sc(hcx(p.x, p.y)), y = sc(hcy(p.y));
+          ctx.fillStyle = '#1b1426'; ctx.fillRect(x - 3 * S, y - 3 * S, 6 * S, 6 * S);
+          ctx.fillStyle = '#9cff8a'; ctx.fillRect(x - 2 * S, y - 2 * S, 4 * S, 4 * S);
+          ctx.fillStyle = '#d8ffc8'; ctx.fillRect(x - 2 * S, y - 2 * S, 4 * S, S);
+        }
+      }
+      if (pv) {
+        const a = T3.s, src = pv.type === 'attack' ? pv.from : a;
+        drawArrow(ctx, src.x, src.y, pv.target.x, pv.target.y, pv.type === 'shoot', now);
+        drawDmgLabel(ctx, a, pv);
+      }
     }
     // efectos visuales
     cb.fx = cb.fx.filter(f => now - f.t0 < f.ms);
     for (const f of cb.fx) {
       const t = (now - f.t0) / f.ms;
       if (f.kind === 'text') {
-        const x = f.x * CS, y = snap(OY + f.y * CS + 2 * k - t * 7 * k);
+        const x = sc(f.x), y = sc(f.y - t * 14);
         ctx.globalAlpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;
         if (/^[0-9+\-() †.\/]+$/.test(f.text)) {
-          const fs = Math.max(2, Math.round(k * 0.75));
-          Art.text(ctx, f.text, snap(x - Art.textWidth(f.text, fs) / 2), y, fs, f.color, '#1b1426');
+          const fs = Math.max(2, Math.round(S * 1.5));
+          Art.text(ctx, f.text, Math.round(x - Art.textWidth(f.text, fs) / 2), y, fs, f.color, '#1b1426');
         } else {
-          ctx.font = `${6 * k}px "Tiny5", "Segoe UI", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-          ctx.lineWidth = k; ctx.strokeStyle = '#1b1426'; ctx.strokeText(f.text, x, y);
+          ctx.font = `${12 * S}px "Tiny5", "Segoe UI", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+          ctx.lineWidth = 2 * S; ctx.strokeStyle = '#1b1426'; ctx.strokeText(f.text, x, y);
           ctx.fillStyle = f.color; ctx.fillText(f.text, x, y);
           ctx.textBaseline = 'alphabetic';
         }
         ctx.globalAlpha = 1;
       } else if (f.kind === 'shot') {
-        for (let i = 0; i < 3; i++) {
-          const tt = Math.max(0, t - i * 0.06);
-          const x = snap((f.x0 + (f.x1 - f.x0) * tt) * CS), y = snap(OY + (f.y0 + (f.y1 - f.y0) * tt) * CS - Math.sin(tt * Math.PI) * 8 * k);
-          ctx.fillStyle = i === 0 ? '#fff4c0' : i === 1 ? '#e8b850' : '#8a5a20';
-          ctx.fillRect(x - k, y - k, 2 * k, 2 * k);
+        for (let i = 0; i < 4; i++) {
+          const tt = Math.max(0, t - i * 0.045);
+          const x = sc(f.x0 + (f.x1 - f.x0) * tt), y = sc(f.y0 + (f.y1 - f.y0) * tt - Math.sin(tt * Math.PI) * 16);
+          ctx.fillStyle = i === 0 ? '#fff4c0' : i === 1 ? '#e8b850' : i === 2 ? '#b07a30' : '#6a4a20';
+          ctx.fillRect(x - S, y - S, 2 * S, 2 * S);
         }
       } else if (f.kind === 'burst') {
-        const cx = f.x * CS, cy = OY + f.y * CS;
-        const rad = (f.area ? 1.4 : 0.6) * CS * (0.3 + t * 0.9);
+        const cx = f.x * S, cy = f.y * S;
+        const rad = (f.area ? 1.5 : 0.6) * HXW * S * (0.3 + t * 0.9);
         ctx.globalAlpha = 1 - t;
-        for (let i = 0; i < 14; i++) {
-          const a = i / 14 * Math.PI * 2 + i * 0.3;
+        for (let i = 0; i < 18; i++) {
+          const a = i / 18 * Math.PI * 2 + i * 0.3;
           const rr = rad * (0.6 + 0.4 * ((i * 7) % 5) / 5);
           ctx.fillStyle = i % 3 ? '#fff0b0' : '#c58cff';
-          ctx.fillRect(snap(cx + Math.cos(a) * rr), snap(cy + Math.sin(a) * rr), 2 * k, 2 * k);
+          ctx.fillRect(sc((cx + Math.cos(a) * rr) / S), sc((cy + Math.sin(a) * rr) / S), 2 * S, 2 * S);
         }
-        Art.draw(ctx, Art.spell(f.icon), cx, snap(cy - t * 5 * k), k, { center: true });
+        Art.draw(ctx, Art.hi(Art.spell(f.icon)), cx, sc(f.y - t * 10), S, { center: true });
         ctx.globalAlpha = 1;
       }
     }

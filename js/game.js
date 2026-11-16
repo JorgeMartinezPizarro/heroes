@@ -26,7 +26,25 @@ const Game = {
     if (i >= 0) G.objects.splice(i, 1);
     if (this.objMap.get(this.idx(o.x, o.y)) === o) this.objMap.delete(this.idx(o.x, o.y));
   },
-  passable(x, y) { const i = this.idx(x, y); return G.terrain[i] !== D.WATER && !G.obst[i]; },
+  passable(x, y) { const i = this.idx(x, y); return G.terrain[i] !== D.WATER && !G.obst[i] && !this.castleFoot().has(i); },
+  /* El edificio del castillo ocupa 3×2 casillas: solo se entra por la puerta (la casilla del castillo) */
+  CASTLE_FOOT: [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0]],
+  castleFoot() {
+    if (this._footG !== G) {
+      const m = new Map();
+      for (const o of G.objects) if (o.type === 'castle') for (const [dx, dy] of this.CASTLE_FOOT) {
+        const x = o.x + dx, y = o.y + dy;
+        if (this.inb(x, y)) m.set(this.idx(x, y), o);
+      }
+      this._footG = G; this._foot = m;
+    }
+    return this._foot;
+  },
+  /* Castillo cuyo edificio ocupa la casilla (puerta incluida) */
+  castleAt(x, y) {
+    const o = this.objAt(x, y);
+    return o && o.type === 'castle' ? o : this.castleFoot().get(this.idx(x, y)) || null;
+  },
   tileCost(x, y) { const i = this.idx(x, y); return G.road[i] ? D.ROAD_COST : D.TERRAIN[G.terrain[i]].cost; },
   isHuman(pid) { return pid >= 0 && G.players[pid] && G.players[pid].type === 'human'; },
   ownerName(pid) { return pid < 0 ? 'Neutral' : G.players[pid].name; },

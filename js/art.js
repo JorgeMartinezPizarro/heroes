@@ -29,8 +29,86 @@ const Art = (() => {
     }
     return { w, h, px };
   }
+  /* Píxeles originales de cada sprite, para generar su versión de doble resolución */
+  const rawMap = new WeakMap();
+  const genMap = new WeakMap();
+  const hiCache = new WeakMap();
+  const colKey = c => c ? (c[0] << 16 | c[1] << 8 | c[2]) : -1;
+  const keyCol = k => [k >> 16 & 255, k >> 8 & 255, k & 255];
+  /* Doble resolución: Scale2x (EPX) suaviza siluetas y diagonales, luego sombreado con luz
+     desde arriba a la izquierda y contorno fino coloreado según el borde */
+  function hiBuild(r) {
+    const { w, h, opts } = r;
+    const src = new Int32Array(w * h);
+    for (let i = 0; i < w * h; i++) src[i] = colKey(r.px[i]);
+    const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? -1 : src[y * w + x];
+    const W2 = w * 2, H2 = h * 2, dst = new Int32Array(W2 * H2);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const P = at(x, y), A = at(x, y - 1), B = at(x + 1, y), C = at(x - 1, y), E = at(x, y + 1);
+      const o = y * 2 * W2 + x * 2;
+      dst[o] = C === A && C !== E && A !== B ? A : P;
+      dst[o + 1] = A === B && A !== C && B !== E ? B : P;
+      dst[o + W2] = E === C && E !== B && C !== A ? C : P;
+      dst[o + W2 + 1] = B === E && B !== A && E !== C ? E : P;
+    }
+    const OW = W2 + 2, OH = H2 + 2;
+    const cv = document.createElement('canvas'); cv.width = OW; cv.height = OH;
+    const x2 = cv.getContext('2d');
+    const img = x2.createImageData(OW, OH), d = img.data;
+    const a = Math.round(255 * (opts.alpha == null ? 1 : opts.alpha));
+    const op = (x, y) => x >= 0 && y >= 0 && x < W2 && y < H2 && dst[y * W2 + x] >= 0;
+    const BAY = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    const put = (x, y, c) => { const o = ((y + 1) * OW + x + 1) * 4; d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = a; };
+    for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) {
+      const k = dst[y * W2 + x];
+      if (k < 0) continue;
+      let f = 1;
+      if (opts.shade !== false) {
+        const up = op(x, y - 1), dn = op(x, y + 1), lf = op(x - 1, y), rt = op(x + 1, y);
+        if (!up) f = 1.17;
+        else if (!dn) f = 0.7;
+        else if (!lf) f = 1.07;
+        else if (!rt) f = 0.84;
+        else if (!op(x, y + 2)) f = 0.86;
+        else if (!op(x, y - 2)) f = 1.06;
+        // volumen: un poco más oscuro hacia abajo, con tramado ordenado
+        else if ((y / H2) * 16 > 9 + BAY[(x & 3) + (y & 3) * 4] * 0.45) f = 0.94;
+      }
+      put(x, y, f === 1 ? keyCol(k) : mul(keyCol(k), f));
+    }
+    if (opts.outline !== false) {
+      for (let y = -1; y <= H2; y++) for (let x = -1; x <= W2; x++) {
+        if (op(x, y)) continue;
+        let nb = -1, below = false;
+        if (op(x, y - 1)) { nb = dst[(y - 1) * W2 + x]; below = true; }
+        else if (op(x - 1, y)) nb = dst[y * W2 + x - 1];
+        else if (op(x + 1, y)) nb = dst[y * W2 + x + 1];
+        else if (op(x, y + 1)) nb = dst[(y + 1) * W2 + x];
+        if (nb < 0) continue;
+        const c = keyCol(nb), m = below ? 0.18 : 0.34;
+        put(x, y, [Math.round(OUT[0] * (1 - m) + c[0] * m * 0.5), Math.round(OUT[1] * (1 - m) + c[1] * m * 0.5), Math.round(OUT[2] * (1 - m) + c[2] * m * 0.5)]);
+      }
+    }
+    x2.putImageData(img, 0, 0);
+    return cv;
+  }
+  /* Versión de doble resolución de cualquier lienzo de sprite */
+  function hi(cv) {
+    let h = hiCache.get(cv);
+    if (h) return h;
+    const r = rawMap.get(cv), g = genMap.get(cv);
+    if (r) h = hiBuild(r);
+    else if (g) h = g();
+    else {
+      h = document.createElement('canvas'); h.width = cv.width * 2; h.height = cv.height * 2;
+      const x = h.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(cv, 0, 0, h.width, h.height);
+    }
+    hiCache.set(cv, h);
+    return h;
+  }
   function finish(px, w, h, opts) {
     opts = opts || {};
+    const raw = { px: px.slice(), w, h, opts };
     if (opts.shade !== false) {
       const op = px.map(Boolean);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -56,6 +134,7 @@ const Art = (() => {
       }
     }
     x.putImageData(img, 0, 0);
+    rawMap.set(cv, raw);
     return cv;
   }
   function memo(key, fn) {
@@ -129,6 +208,7 @@ const Art = (() => {
   function shadow(w, h) {
     return memo('sh|' + w + '|' + h, () => {
       const c = document.createElement('canvas'); c.width = w; c.height = h;
+      genMap.set(c, () => shadow(w * 2, h * 2));
       const x = c.getContext('2d'); const img = x.createImageData(w, h);
       for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
         const dx = (xx + 0.5 - w / 2) / (w / 2), dy = (yy + 0.5 - h / 2) / (h / 2);
@@ -141,6 +221,7 @@ const Art = (() => {
   function ring(w, h, color) {
     return memo('ri|' + w + '|' + h + '|' + color, () => {
       const c = document.createElement('canvas'); c.width = w; c.height = h;
+      genMap.set(c, () => ring(w * 2, h * 2, color));
       const x = c.getContext('2d'); const img = x.createImageData(w, h);
       const [r, g, b] = rgb(color);
       const inside = (xx, yy) => { const dx = (xx + 0.5 - w / 2) / (w / 2), dy = (yy + 0.5 - h / 2) / (h / 2); return dx * dx + dy * dy <= 1; };
@@ -178,6 +259,22 @@ const Art = (() => {
     return c;
   }
 
+  /* Variante teñida de un color (objetivo de un ataque) */
+  const tintCache = new WeakMap();
+  function tint(cv, color, a) {
+    let m = tintCache.get(cv);
+    if (!m) { m = {}; tintCache.set(cv, m); }
+    const key = color + a;
+    if (m[key]) return m[key];
+    const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height;
+    const x = c.getContext('2d');
+    x.drawImage(cv, 0, 0);
+    x.globalCompositeOperation = 'source-atop'; x.globalAlpha = a; x.fillStyle = color;
+    x.fillRect(0, 0, c.width, c.height);
+    m[key] = c;
+    return c;
+  }
+
   /* ---------- Dibujo ---------- */
   function draw(ctx, cv, x, y, s, o) {
     o = o || {};
@@ -205,10 +302,13 @@ const Art = (() => {
     if (x1 < 0) { trimCache.set(cv, cv); return cv; }
     t = document.createElement('canvas'); t.width = x1 - x0 + 1; t.height = y1 - y0 + 1;
     t.getContext('2d').drawImage(cv, -x0, -y0);
+    if (rawMap.has(cv) || genMap.has(cv)) genMap.set(t, () => trim(hi(cv)));
     trimCache.set(cv, t);
     return t;
   }
+  /* En la interfaz, las escalas pares usan la versión de doble resolución */
   function img(cv, s, cls) {
+    if (s >= 2 && s % 2 === 0) { cv = hi(cv); s /= 2; }
     return `<img class="px ${cls || ''}" src="${url(cv)}" width="${cv.width * s}" height="${cv.height * s}" alt="">`;
   }
 
@@ -271,28 +371,32 @@ const Art = (() => {
     5: { light: rgb('#f5a83a'), dark: rgb('#e0642a') },
     6: { light: rgb('#7fb2e2'), dark: rgb('#b9d8f2') },
   };
-  function tcolor(t, x, y) {
+  function tcolor(t, x, y, res) {
     let n;
-    if (t === 6) n = vnoise(x / 2.5, y, 5, 61) * 0.6 + vnoise(x, y, 11, 62) * 0.3 + hash(x, y, 63) * 0.1;
-    else n = vnoise(x, y, 9, t * 7 + 1) * 0.55 + vnoise(x, y, 4, t * 7 + 2) * 0.3 + hash(x, y, t) * 0.15;
+    const X = x / (res || 1), Y = y / (res || 1);
+    if (t === 6) n = vnoise(X / 2.5, Y, 5, 61) * 0.6 + vnoise(X, Y, 11, 62) * 0.3 + hash(x, y, 63) * 0.1;
+    else n = vnoise(X, Y, 9, t * 7 + 1) * 0.5 + vnoise(X, Y, 4, t * 7 + 2) * 0.28 + vnoise(x, y, 2.2, t * 7 + 3) * 0.1 + hash(x, y, t) * 0.12;
     const i = n < 0.4 ? 0 : n < 0.5 ? 1 : n < 0.6 ? 2 : 3;
     return TPAL[t][i];
   }
   /* Pinta en un ImageData el terreno dado por tAt(x,y) con detalles; devuelve la máscara de terrenos */
-  function paintTerrain(img, w, h, tAt, seed) {
+  function paintTerrain(img, w, h, tAt, seed, res) {
+    res = res || 1;
     const d = img.data;
     const tb = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) tb[y * w + x] = tAt(x, y);
     const put = (x, y, c) => { if (x < 0 || y < 0 || x >= w || y >= h) return; const o = (y * w + x) * 4; d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255; };
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) put(x, y, tcolor(tb[y * w + x], x, y));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) put(x, y, tcolor(tb[y * w + x], x, y, res));
     const same = (x, y, t) => x >= 0 && y >= 0 && x < w && y < h && tb[y * w + x] === t;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const t = tb[y * w + x], r = hash(x, y, seed + 5), r2 = hash(x, y, seed + 6);
+      const t = tb[y * w + x], r = hash(x, y, seed + 5) * res, r2 = hash(x, y, seed + 6);
       const A = ACC[t];
       switch (t) {
         case 0:
           if (r < 0.014 && same(x - 1, y + 1, t) && same(x + 1, y + 1, t)) { put(x, y, A.light); put(x - 1, y + 1, A.light); put(x + 1, y + 1, A.light); }
           else if (r < 0.017) { put(x, y, A.flowers[Math.floor(r2 * 3)]); }
+          // briznas de hierba que aprovechan la resolución doble
+          else if (res > 1 && r < 0.05 && same(x, y - 1, t)) { put(x, y, A.light); if (r2 < 0.5) put(x, y - 1, A.light); }
           break;
         case 1:
           if (r < 0.012 && same(x + 1, y, t)) { put(x, y, A.light); put(x + 1, y, A.light); put(x, y + 1, A.dark); put(x + 1, y + 1, A.dark); }
@@ -503,9 +607,26 @@ const Art = (() => {
     });
   }
 
+  /* Cursor del mapa: flecha dorada con un distintivo de la acción en la esquina (CSS cursor) */
+  const curMemo = {};
+  function cursor(badge, fallback) {
+    const key = badge || '-';
+    if (curMemo[key]) return curMemo[key];
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+    const ar = spr('cur_arrow');
+    x.drawImage(ar, 0, 0, ar.width * 2, ar.height * 2);
+    if (badge) {
+      const b = trim(spr(badge)), s = Math.max(b.width, b.height) * 2 <= 18 ? 2 : 1;
+      x.drawImage(b, 32 - b.width * s, 32 - b.height * s, b.width * s, b.height * s);
+    }
+    return (curMemo[key] = `url(${c.toDataURL()}) 2 2, ${fallback || 'pointer'}`);
+  }
+
   return {
+    cursor,
     BASE, rgb, hash, vnoise, tcolor, paintTerrain, spr, fromEmoji, creature, heroMap, portrait, artifact,
-    castle, mine, shadow, ring, glow, draw, url, img, text, textWidth, darker,
+    castle, mine, shadow, ring, glow, tint, hi, draw, url, img, text, textWidth, darker,
     crImg: (cid, s, cls) => img(creature(cid), s || 2, cls),
     resImg: (r, s) => img(trim(spr('res_' + r)), s || 2, 'res'),
     resIcon: r => img(trim(spr('ri_' + r)), 2, 'ri'),

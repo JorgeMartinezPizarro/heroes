@@ -4,12 +4,13 @@ const UI = {
   sel: null,
   path: null,
   pathKey: null,
-  prefs: { grid: false, cbFast: false },
+  prefs: { grid: false, cbFast: false, cbConfirm: true },
   modalStack: [],
   inMenu: true,
 
   init() {
     try { Object.assign(this.prefs, JSON.parse(localStorage.getItem('ryh_prefs') || '{}')); } catch (e) { /* sin preferencias */ }
+    if (R.ZOOMS.includes(this.prefs.zoom)) { R.PX = this.prefs.zoom; R.TS = R.AT * R.PX; }
     const $ = id => document.getElementById(id);
     this.el = {
       app: $('app'), menu: $('menu'), res: $('resBar'), date: $('dateBar'), sel: $('selPanel'),
@@ -101,6 +102,7 @@ const UI = {
     this.renderTop();
     this.renderSide();
     R.dirty = true;
+    this.refreshHover();
   },
   renderTop() {
     const p = this.viewerP();
@@ -173,22 +175,36 @@ const UI = {
     window.addEventListener('mouseup', e => {
       if (down && !down.drag && down.button === 0 && e.target === cv && G) {
         const r = cv.getBoundingClientRect();
-        const t = R.screenToTile(e.clientX - r.left, e.clientY - r.top);
-        this.onMapClick(t.x, t.y);
+        const t = this.targetAt(e.clientX - r.left, e.clientY - r.top);
+        this.onMapClick(t.x, t.y, t.part);
       }
+      const dragged = down && down.drag;
       down = null;
+      if (dragged && e.target === cv) this.updateHover(e.clientX, e.clientY);
     });
     cv.addEventListener('mousemove', e => {
       if (!G || this.inMenu) return;
-      const r = cv.getBoundingClientRect();
-      const t = R.screenToTile(e.clientX - r.left, e.clientY - r.top);
-      if (!R.hover || R.hover.x !== t.x || R.hover.y !== t.y) { R.hover = t; R.dirty = true; }
-      const html = (down && down.drag) ? null : this.mapTip(t.x, t.y);
-      if (html) this.showTip(html, e.clientX, e.clientY, 'map'); else this.hideTip('map');
+      this.updateHover(e.clientX, e.clientY, down && down.drag);
     });
-    cv.addEventListener('mouseleave', () => { R.hover = null; R.dirty = true; this.hideTip('map'); });
-    cv.addEventListener('contextmenu', e => { e.preventDefault(); this.clearPath(); });
-    cv.addEventListener('wheel', e => { e.preventDefault(); R.pan(e.deltaX || (e.shiftKey ? e.deltaY : 0), e.shiftKey ? 0 : e.deltaY); }, { passive: false });
+    cv.addEventListener('mouseleave', () => { R.hover = null; R.dirty = true; this.hov = null; this.hideTip('map'); });
+    cv.addEventListener('contextmenu', e => { e.preventDefault(); this.clearPath(); this.refreshHover(); });
+    // Rueda: zoom alrededor del ratón (acumulando para que un panel táctil no salte niveles); horizontal o Mayús: desplazar
+    let wheelAcc = 0, wheelAt = 0;
+    cv.addEventListener('wheel', e => {
+      e.preventDefault();
+      if (!G || this.inMenu) return;
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { R.pan(e.deltaX || e.deltaY, 0); return; }
+      const now = performance.now();
+      if (now - wheelAt > 400) wheelAcc = 0;
+      wheelAt = now;
+      wheelAcc += e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+      if (Math.abs(wheelAcc) < 60) return;
+      const r = cv.getBoundingClientRect();
+      this.zoom(wheelAcc < 0 ? 1 : -1, e.clientX - r.left, e.clientY - r.top);
+      wheelAcc = 0;
+    }, { passive: false });
+    document.getElementById('btnZoomIn').onclick = () => this.zoom(1);
+    document.getElementById('btnZoomOut').onclick = () => this.zoom(-1);
     const mini = this.el.mini;
     let mdown = false;
     const miniGo = e => {
@@ -200,34 +216,206 @@ const UI = {
     mini.addEventListener('mousedown', e => { mdown = true; miniGo(e); });
     window.addEventListener('mousemove', e => { if (mdown) miniGo(e); });
     window.addEventListener('mouseup', () => { mdown = false; });
-  },
-  async onMapClick(tx, ty) {
-    if (!this.canAct() || !Game.inb(tx, ty)) return;
-    const p = Game.cur();
-    if (!Game.explored(p.idx, tx, ty)) return;
-    const hh = Game.heroAt(tx, ty), o = Game.objAt(tx, ty);
-    const sel = this.selHero();
-    if (hh && hh.owner === p.idx) {
-      if (sel === hh) {
-        if (o && o.type === 'castle') this.openCastle(o); else this.openHero(hh);
-        return;
+
+    /* Desplazamiento suave: ratón en el borde de la ventana o flechas mantenidas */
+    const sc = this.scroll = { mx: -1, my: -1, inside: false, target: null, keys: {}, ramp: 0, last: 0 };
+    window.addEventListener('mousemove', e => { sc.mx = e.clientX; sc.my = e.clientY; sc.inside = true; sc.target = e.target; });
+    window.addEventListener('mouseout', e => { if (!e.relatedTarget) sc.inside = false; });
+    window.addEventListener('blur', () => { sc.inside = false; sc.keys = {}; });
+    const EDGE = 26, VMAX = 950;
+    const tick = now => {
+      requestAnimationFrame(tick);
+      const dt = Math.min(0.05, sc.last ? (now - sc.last) / 1000 : 0);
+      sc.last = now;
+      let vx = 0, vy = 0;
+      if (G && !this.inMenu && !this.modalOpen() && !this.combatOpen() && !R.heroAnim && !(down && down.drag) && !mdown) {
+        const t = sc.target;
+        const overUi = t && t.closest && t.closest('button, input, select, #minimap');
+        if (sc.inside && !overUi && document.hasFocus()) {
+          // 0 fuera de la franja, de 0,35 a 1 según se acerca al borde
+          const f = d => d < EDGE ? 0.35 + 0.65 * (1 - Math.max(0, d) / EDGE) : 0;
+          vx = f(window.innerWidth - 1 - sc.mx) - f(sc.mx);
+          vy = f(window.innerHeight - 1 - sc.my) - f(sc.my);
+        }
+        const k = sc.keys;
+        if (k.ArrowLeft) vx = -1; if (k.ArrowRight) vx = 1;
+        if (k.ArrowUp) vy = -1; if (k.ArrowDown) vy = 1;
       }
-      if (sel && U.cheb(sel.x, sel.y, hh.x, hh.y) === 1) { await this.exchange(sel, hh); this.refresh(); return; }
-      this.select('hero', hh.id);
+      if (!vx && !vy) { sc.ramp = 0; return; }
+      sc.ramp = Math.min(1, sc.ramp + dt / 0.28);
+      const v = VMAX * (0.2 + 0.8 * sc.ramp * sc.ramp) * dt;
+      const ox = R.cam.x, oy = R.cam.y;
+      R.cam.x += vx * v; R.cam.y += vy * v;
+      R.clampCam();
+      if (R.cam.x === ox && R.cam.y === oy) return;
+      R.dirty = true;
+      this.hideTip('map');
+      if (sc.target === cv) this.updateHover(sc.mx, sc.my, true);
+    };
+    requestAnimationFrame(tick);
+  },
+  zoom(dir, ax, ay) {
+    if (!G || this.inMenu) return;
+    const before = R.PX;
+    if (R.zoomStep(dir, ax, ay) === before) return;
+    this.prefs.zoom = R.PX; this.savePrefs();
+    this.hideTip('map');
+    const sc = this.scroll;
+    if (sc && sc.target === this.el.map) this.updateHover(sc.mx, sc.my, true);
+  },
+
+  /* ---------- Qué hay bajo el ratón y qué pasará al hacer clic ---------- */
+  /* Casilla objetivo de un punto del lienzo: el sprite visible (héroe u objeto) manda sobre la casilla;
+     las casillas del edificio de un castillo apuntan a su puerta */
+  targetAt(mx, my) {
+    const p = R.pick(mx, my);
+    if (p) return { x: p.x, y: p.y, part: p.h ? 'hero' : 'obj' };
+    const t = R.screenToTile(mx, my);
+    if (G && Game.inb(t.x, t.y)) {
+      const c = Game.castleAt(t.x, t.y);
+      if (c && (c.x !== t.x || c.y !== t.y) && Game.explored(Game.viewer, t.x, t.y)) return { x: c.x, y: c.y, part: 'obj' };
+    }
+    return t;
+  },
+  /* Ruta del héroe con el mapa de distancias en caché (se recalcula si algo cambia) */
+  pathFor(h, x, y) {
+    const key = `${h.id}|${h.x},${h.y}|${h.move}|${G.objects.length}|${G.heroes.map(e => e.x + ',' + e.y).join(';')}`;
+    if (!this.djc || this.djc.key !== key || this.djc.G !== G) this.djc = { key, G, dj: Game.dijkstra(h) };
+    return Game.pathTo(h, x, y, this.djc.dj);
+  },
+  /* Acción de un clic izquierdo en (x, y): { kind, label, path?, h?, c? } */
+  mapAction(x, y, part) {
+    if (!G || !Game.inb(x, y) || !Game.explored(Game.viewer, x, y)) return null;
+    const me = Game.viewer, sel = this.selHero();
+    const hh = Game.heroAt(x, y), o = Game.objAt(x, y);
+    const castle = o && o.type === 'castle' && o.owner === me ? o : null;
+    // castillo propio: el edificio abre el castillo si ya hay un héroe tuyo en la puerta
+    if (castle && hh && hh.owner === me && (hh === sel || part === 'obj')) return { kind: 'castle', c: castle, label: `Entrar en ${castle.name}` };
+    if (hh && hh.owner === me) {
+      if (hh === sel) return { kind: 'sheet', h: hh, label: `Ficha de ${hh.name}` };
+      if (!sel) return { kind: 'select', h: hh, label: `Seleccionar a ${hh.name}` };
+      if (U.cheb(sel.x, sel.y, x, y) === 1) return { kind: 'exchange', h: hh, label: `Reunirte con ${hh.name}` };
+      const path = this.pathFor(sel, x, y);
+      return path ? { kind: 'meet', h: hh, path, label: `Ir a reunirte con ${hh.name}` } : { kind: 'select', h: hh, label: `Seleccionar a ${hh.name}` };
+    }
+    if (castle && !hh) {
+      const path = sel && this.pathFor(sel, x, y);
+      return path ? { kind: 'goCastle', c: castle, path, label: `Ir a ${castle.name}` } : { kind: 'castle', c: castle, label: `Entrar en ${castle.name}` };
+    }
+    if (!sel) return null;
+    const path = this.pathFor(sel, x, y);
+    if (!path) return { kind: 'blocked', label: 'No hay camino hasta allí' };
+    const last = path[path.length - 1];
+    if (last.combat) {
+      let what = '';
+      if (hh) what = hh.name;
+      else if (o && o.type === 'monster') what = D.CR[o.cid].name;
+      else if (o && o.type === 'castle') what = o.name;
+      else { const gm = Game.guardMap().get(Game.idx(last.x, last.y)); if (gm) what = D.CR[gm.cid].name; }
+      return { kind: 'attack', path, label: o && o.type === 'castle' ? `Asediar ${what}` : `Atacar${what ? ': ' + what : ''}` };
+    }
+    if (last.interact) return { kind: 'visit', path, label: this.visitLabel(o) };
+    return { kind: 'move', path, label: 'Mover aquí' };
+  },
+  visitLabel(o) {
+    if (!o) return 'Visitar';
+    switch (o.type) {
+      case 'res': return `Recoger ${D.RES_NAME[o.res].toLowerCase()}`;
+      case 'urn': return 'Abrir la urna';
+      case 'chest': return 'Abrir el cofre';
+      case 'art': return `Recoger: ${D.ARTIFACTS[o.art].name}`;
+      case 'mine': return `${o.owner === Game.viewer ? 'Visitar' : 'Conquistar'}: ${D.MINES[o.kind].name}`;
+      case 'site': return `Visitar: ${D.SITES[o.kind].name}`;
+      case 'dwelling': return 'Reclutar en el campamento';
+      default: return 'Visitar';
+    }
+  },
+  CURSOR: { move: 'cur_boot', meet: 'cur_swap', exchange: 'cur_swap', select: 'cur_crown', sheet: 'cur_info', castle: 'cur_tower', goCastle: 'cur_tower', visit: 'mk_hand', attack: 'cur_sword' },
+  actionHtml(a, key) {
+    const planned = this.path && this.pathKey === key;
+    let s = `<div class="tipAct"><b>${U.esc(a.label)}</b>`;
+    if (a.path) {
+      const d = a.path[a.path.length - 1].day;
+      s += ` <span class="muted">· ${d === 0 ? 'llega hoy' : d === 1 ? 'llega mañana' : `llega en ${d} días`}</span>`;
+    }
+    let how = '';
+    switch (a.kind) {
+      case 'sheet': how = 'Clic: ver su ficha'; break;
+      case 'select': how = 'Clic: seleccionarlo'; break;
+      case 'castle': how = 'Clic: abrir el castillo'; break;
+      case 'exchange': how = 'Clic: intercambiar tropas y artefactos'; break;
+      case 'blocked': break;
+      default:
+        if (planned) how = 'Clic: ¡en marcha!';
+        else if (a.kind === 'goCastle' && a.path.length === 1 && a.path[0].day === 0) how = 'Clic: entrar';
+        else how = 'Clic: ver la ruta · otro clic: ir';
+        if (!planned && a.kind === 'meet') how += ' · doble clic: seleccionarlo';
+        if (!planned && a.kind === 'goCastle') how += ' · doble clic: abrir el castillo';
+    }
+    return s + (how ? `<div class="tipHow">${how}</div>` : '') + '</div>';
+  },
+  /* Actualiza el recuadro, el cursor y la información del punto (clientX, clientY) */
+  updateHover(cx, cy, noTip) {
+    if (!G || this.inMenu) return;
+    const cv = this.el.map, r = cv.getBoundingClientRect();
+    this.mouse = { x: cx, y: cy };
+    const t = this.targetAt(cx - r.left, cy - r.top);
+    const key = t.x + ',' + t.y;
+    const stamp = `${key}|${t.part || ''}|${this.hovStamp || 0}|${this.canAct()}`;
+    let hv = this.hov;
+    if (!hv || hv.stamp !== stamp) {
+      const a = this.canAct() ? this.mapAction(t.x, t.y, t.part) : null;
+      const info = this.mapTip(t.x, t.y);
+      hv = this.hov = { stamp, a, html: info ? info + (a ? this.actionHtml(a, key) : '') : null };
+      const c = a && (a.kind === 'castle' || a.kind === 'goCastle') ? a.c : null;
+      const col = !a ? '#fff2b8' : a.kind === 'attack' ? '#ff7a6a' : a.kind === 'blocked' ? '#a09cb0' : a.kind === 'move' ? '#fff2b8' : '#ffd84a';
+      R.hover = c ? { x: c.x - 1, y: c.y - 1, w: 3, h: 2, col } : { x: t.x, y: t.y, col };
+      R.dirty = true;
+      const cur = !a ? 'default' : a.kind === 'blocked' ? 'not-allowed' : Art.cursor(this.CURSOR[a.kind]);
+      if (cv.style.cursor !== cur) cv.style.cursor = cur;
+    }
+    if (hv.html && !noTip) this.showTip(hv.html, cx, cy, 'map'); else this.hideTip('map');
+  },
+  refreshHover() {
+    this.hovStamp = (this.hovStamp || 0) + 1;
+    const sc = this.scroll;
+    if (this.mouse && sc && sc.target === this.el.map && sc.inside) this.updateHover(this.mouse.x, this.mouse.y, this.tipSrc !== 'map');
+  },
+  async onMapClick(tx, ty, part) {
+    if (!this.canAct()) return;
+    const a = this.mapAction(tx, ty, part);
+    if (!a) return;
+    const sel = this.selHero(), key = tx + ',' + ty, now = performance.now();
+    const lc = this.lastClick;
+    this.lastClick = { key, t: now, dbl: null };
+    // doble clic: el primer clic trazó la ruta; el segundo selecciona al héroe o abre el castillo
+    if (lc && lc.key === key && now - lc.t < 400 && lc.dbl) {
+      this.lastClick = null;
+      if (lc.dbl === 'swallow') return;
+      if (lc.sel && G.heroes.includes(lc.sel)) lc.sel.dest = lc.dest;
+      this.path = lc.path; this.pathKey = lc.pathKey;
+      if (lc.dbl === 'select' && a.h) this.select('hero', a.h.id);
+      else if (lc.dbl === 'castle' && a.c) { this.refresh(); this.openCastle(a.c); }
+      else this.refresh();
       return;
     }
-    if (o && o.type === 'castle' && o.owner === p.idx && !hh && (!sel || (sel.x === o.x && sel.y === o.y))) {
-      this.openCastle(o);
-      return;
+    switch (a.kind) {
+      case 'sheet': this.openHero(a.h); return;
+      case 'castle': this.openCastle(a.c); return;
+      case 'select': this.select('hero', a.h.id); this.lastClick.dbl = 'swallow'; return;
+      case 'exchange': await this.exchange(sel, a.h); this.refresh(); return;
+      case 'blocked':
+        this.path = null; this.pathKey = null; if (sel) sel.dest = null;
+        this.feed('No hay camino hasta allí.'); this.refresh(); return;
     }
-    if (!sel) return;
-    const key = tx + ',' + ty;
     if (this.path && this.pathKey === key) { this.doMove(); return; }
-    const steps = Game.pathTo(sel, tx, ty);
-    if (!steps) { this.path = null; this.pathKey = null; sel.dest = null; this.feed('No hay camino hasta allí.'); R.dirty = true; this.renderSide(); return; }
-    this.path = steps; this.pathKey = key;
+    const prev = { path: this.path, pathKey: this.pathKey, sel, dest: sel.dest };
+    this.path = a.path; this.pathKey = key;
     sel.dest = { x: tx, y: ty };
-    R.dirty = true; this.renderSide();
+    // el castillo propio de al lado se abre con un solo clic, como el intercambio con un héroe vecino
+    if (a.kind === 'goCastle' && a.path.length === 1 && a.path[0].day === 0) { this.doMove(); return; }
+    if (a.kind === 'meet' || a.kind === 'goCastle') Object.assign(this.lastClick, prev, { dbl: a.kind === 'meet' ? 'select' : 'castle' });
+    this.refresh();
   },
   async doMove() {
     const h = this.selHero();
@@ -264,6 +452,7 @@ const UI = {
     await Game.endTurn();
   },
   bindKeys() {
+    document.addEventListener('keyup', e => { if (this.scroll) delete this.scroll.keys[e.key]; });
     document.addEventListener('keydown', e => {
       if (this.inMenu || !G) return;
       if (this.modalOpen()) {
@@ -273,20 +462,24 @@ const UI = {
       if (this.combatOpen()) return;
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
       const k = e.key;
-      const step = R.TS * 3;
-      if (k === 'ArrowLeft') R.pan(-step, 0);
-      else if (k === 'ArrowRight') R.pan(step, 0);
-      else if (k === 'ArrowUp') R.pan(0, -step);
-      else if (k === 'ArrowDown') R.pan(0, step);
+      if (k.startsWith('Arrow')) { e.preventDefault(); if (this.scroll) this.scroll.keys[k] = true; }
+      else if (k === '+' || k === '=') this.zoom(1);
+      else if (k === '-' || k === '_') this.zoom(-1);
       else if (!this.canAct()) return;
       else if (k === 'e' || k === 'E') this.endTurn();
       else if (k === 'n' || k === 'N') this.nextHero();
       else if (k === 'h' || k === 'H') { const h = this.selHero(); if (h) this.openHero(h); }
       else if (k === 'b' || k === 'B') { const h = this.selHero(); if (h) this.spellbook(h); }
       else if (k === ' ' || k === 'Enter') { e.preventDefault(); this.doMove(); }
+      else if (k === 'Escape') { this.clearPath(); this.refreshHover(); }
       else if (k === 'c' || k === 'C') {
+        // el castillo donde está el héroe; si no, los castillos por turnos
         const cs = Game.castlesOf(Game.viewer);
-        if (cs.length) { R.centerOn(cs[0].x, cs[0].y); this.openCastle(cs[0]); }
+        if (!cs.length) return;
+        const h = this.selHero();
+        let c = h && cs.find(o => o.x === h.x && o.y === h.y);
+        if (!c) { this.castleIdx = ((this.castleIdx ?? -1) + 1) % cs.length; c = cs[this.castleIdx]; }
+        R.centerOn(c.x, c.y); this.openCastle(c);
       }
       else if (k === 'g' || k === 'G') { this.prefs.grid = !this.prefs.grid; this.savePrefs(); R.dirty = true; }
     });
@@ -300,27 +493,42 @@ const UI = {
       else this.hideTip('dom');
     });
     document.addEventListener('mousemove', e => {
-      if (this.tipSrc) this.placeTip(e.clientX, e.clientY);
+      if (this.tipSrc && !this.tipFixed) this.placeTip(e.clientX, e.clientY);
     });
   },
   showTip(html, x, y, src) {
     const t = this.el.tip;
     if (this.tipHtml !== html) { t.innerHTML = html; this.tipHtml = html; }
-    this.tipSrc = src;
+    this.tipSrc = src; this.tipFixed = false;
     t.classList.remove('hidden');
     this.placeTip(x, y);
+  },
+  /* Información fija junto a un rectángulo de pantalla (a la derecha si cabe, si no a la izquierda) */
+  showTipAt(html, r, src, preferLeft) {
+    const t = this.el.tip;
+    if (this.tipHtml !== html) { t.innerHTML = html; this.tipHtml = html; }
+    this.tipSrc = src; this.tipFixed = true;
+    t.classList.remove('hidden');
+    const w = t.offsetWidth, h = t.offsetHeight;
+    const right = r.x + r.w + 10, left0 = r.x - w - 10;
+    let left = preferLeft ? left0 : right;
+    if (left + w > window.innerWidth - 6) left = left0;
+    if (left < 4) left = right;
+    t.style.left = Math.max(4, left) + 'px';
+    t.style.top = U.clamp(r.y, 4, Math.max(4, window.innerHeight - h - 4)) + 'px';
   },
   placeTip(x, y) {
     const t = this.el.tip;
     const w = t.offsetWidth, h = t.offsetHeight;
-    let left = x + 16, top = y + 18;
+    const off = this.tipSrc === 'map' ? 24 : 0;
+    let left = x + 16 + off, top = y + 18 + off;
     if (left + w > window.innerWidth - 6) left = x - w - 12;
     if (top + h > window.innerHeight - 6) top = y - h - 12;
     t.style.left = Math.max(4, left) + 'px'; t.style.top = Math.max(4, top) + 'px';
   },
   hideTip(src) {
     if (src && this.tipSrc !== src) return;
-    this.tipSrc = null; this.tipHtml = null;
+    this.tipSrc = null; this.tipHtml = null; this.tipFixed = false;
     this.el.tip.classList.add('hidden');
   },
   myStrength() {
@@ -851,6 +1059,7 @@ const UI = {
           <label>Dificultad</label><select id="mDiff"><option value="0">Fácil</option><option value="1" selected>Normal</option><option value="2">Difícil</option></select></div>
         <div class="pRow"><label>Semilla</label><input id="mSeed" placeholder="aleatoria" size="10">
           <label><input type="checkbox" id="mFast" ${this.prefs.cbFast ? 'checked' : ''}> Animaciones de combate rápidas</label></div>
+        <div class="pRow"><label><input type="checkbox" id="mConfirm" ${this.prefs.cbConfirm ? 'checked' : ''}> Confirmar ataques en combate con un segundo clic</label></div>
       </div>
       <div class="btnRow"><button class="primary big" id="mStart">${Art.uiImg('stat_att', 2)} Nueva partida</button></div>
       <div class="btnRow">
@@ -859,13 +1068,16 @@ const UI = {
       </div>
       <details class="howto"><summary>Cómo se juega</summary>
         <ul>
-          <li><b>Héroes:</b> clic en un héroe para seleccionarlo, clic en un destino para ver la ruta (verde = hoy, rojo = días siguientes) y otro clic (o Espacio) para moverlo.</li>
+          <li><b>Héroes:</b> clic en un destino para ver la ruta (verde = hoy, rojo = días siguientes) y otro clic (o Espacio) para ir; clic derecho o Esc la borra. El cursor y la información emergente te dicen qué pasará: mover, atacar, recoger, entrar...</li>
+          <li><b>Reunir héroes:</b> clic sobre otro de tus héroes para ir a su encuentro e intercambiar tropas y artefactos. Para seleccionarlo, doble clic sobre él, clic en la lista de héroes o la tecla N.</li>
+          <li><b>Castillos:</b> clic en el edificio para llevar allí al héroe (entra al llegar) o, si no hay héroe seleccionado, para abrirlo; doble clic lo abre directamente, igual que la lista de castillos o la tecla C.</li>
           <li><b>Castillos:</b> construye un edificio al día, recluta criaturas, contrata héroes en la taberna y aprende hechizos en el gremio de magos.</li>
           <li><b>Mapa:</b> recoge recursos, conquista minas (producen cada día), busca artefactos, cofres y lugares que mejoran a tus héroes. Los monstruos vigilan las casillas de alrededor.</li>
           <li><b>Atributos:</b> ${Art.statImg('att', 1)} Fuerza suma ataque a tus criaturas, ${Art.statImg('def', 1)} Defensa suma defensa, ${Art.statImg('int', 1)} Inteligencia da maná y ${Art.statImg('pow', 1)} Potencia hace más fuertes tus hechizos.</li>
           <li><b>Combate:</b> cada tropa actúa según su velocidad. Mueve, ataca (elige el lado del ataque con la posición del ratón), dispara, espera o defiéndete. Tu héroe puede lanzar un hechizo por ronda.</li>
+          <li><b>Información en combate:</b> pasa el ratón sobre una tropa para ver su vida, velocidad y atributos; clic derecho la deja fija. Al apuntar a un enemigo verás el daño estimado; con la confirmación activada, el primer clic marca el objetivo y el segundo ataca.</li>
           <li><b>Victoria:</b> elimina a todos los rivales (sin castillos ni héroes).</li>
-          <li><b>Atajos:</b> E fin de turno · N siguiente héroe · H ficha · B hechizos · C castillo · G rejilla · flechas o arrastrar para desplazar el mapa.</li>
+          <li><b>Atajos:</b> E fin de turno · N siguiente héroe · H ficha · B hechizos · C castillos · Esc borrar ruta · G rejilla · flechas, arrastrar o llevar el ratón al borde de la pantalla para desplazar el mapa · rueda del ratón o + y − para acercar o alejar.</li>
         </ul>
       </details>
     </div>`;
@@ -873,6 +1085,7 @@ const UI = {
     const $ = id => document.getElementById(id);
     if (canResume) $('mResume').onclick = () => { this.showGame(); this.refresh(); };
     $('mFast').onchange = e => { this.prefs.cbFast = e.target.checked; this.savePrefs(); };
+    $('mConfirm').onchange = e => { this.prefs.cbConfirm = e.target.checked; this.savePrefs(); };
     $('mLoadM').onclick = () => this.load('manual');
     $('mLoadA').onclick = () => this.load('auto');
     $('mStart').onclick = () => {

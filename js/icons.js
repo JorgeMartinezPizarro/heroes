@@ -792,3 +792,72 @@ SPR.ui_check = { rows: [
   '.lll...',
   '..l....',
 ], pal: { l: '#8fe08f' }, shade: false };
+
+/* ================= Cursores del mapa: flecha y distintivos (7×7) ================= */
+SPR.cur_arrow = { shade: false, rows: [
+  'w.......',
+  'wy......',
+  'wyy.....',
+  'wyyy....',
+  'wyyyy...',
+  'wyyyyy..',
+  'wyyyyyy.',
+  'wyyyyYYY',
+  'wyYyY...',
+  'wY.YyY..',
+  'Y...YyY.',
+  '.....YY.',
+] };
+SPR.cur_boot = { shade: false, rows: [
+  '.tt....',
+  '.bb....',
+  '.bb....',
+  '.bbb...',
+  '.bbbbb.',
+  'bbbbbbb',
+  'BBBBBBB',
+] };
+SPR.cur_sword = { shade: false, rows: [
+  '.....wa',
+  '....waa',
+  '...wa..',
+  'y.wa...',
+  '.ya....',
+  '.by....',
+  'b..y...',
+] };
+SPR.cur_swap = { shade: false, rows: [
+  '.y.....',
+  'yyyyyy.',
+  '.y.....',
+  '.......',
+  '.....c.',
+  '.cccccc',
+  '.....c.',
+] };
+SPR.cur_crown = { shade: false, rows: [
+  'y..y..y',
+  'yy.y.yy',
+  'yyyyyyy',
+  'yryyyry',
+  'yyyyyyy',
+  'YYYYYYY',
+] };
+SPR.cur_info = { shade: false, rows: [
+  '.uuuuu.',
+  'uuuwuuu',
+  'uuuuuuu',
+  'uuwwuuu',
+  'uuuwuuu',
+  'uuwwwuu',
+  '.uuuuu.',
+] };
+SPR.cur_tower = { shade: false, rows: [
+  'a.a.a.a',
+  'aaaaaaa',
+  'aaAaAaa',
+  'aaaaaaa',
+  'aaakaaa',
+  'aakkkaa',
+  'AAkkkAA',
+] };

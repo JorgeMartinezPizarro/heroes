@@ -1,9 +1,11 @@
 'use strict';
 /* Dibujo del mapa de aventura (pixel art) y del minimapa */
 const R = {
-  PX: 3,          // tamaño de un píxel de arte en pantalla
-  AT: 16,         // píxeles de arte por casilla
-  TS: 48,         // casilla en pantalla
+  PX: 4,          // tamaño en pantalla de un píxel de arte original (16 por casilla)
+  AT: 16,         // píxeles de arte original por casilla
+  TS: 64,         // casilla en pantalla
+  HQ: 2,          // el arte se dibuja a doble resolución: cada píxel original son 2×2
+  ZOOMS: [2, 4, 6],
   cam: { x: 0, y: 0 },
   vw: 800, vh: 600, dpr: 1,
   dirty: true, fogDirty: true, animUntil: 0,
@@ -53,11 +55,57 @@ const R = {
     if (px < mx || py < my || px > this.vw - mx || py > this.vh - my) this.centerOn(x, y);
   },
   pan(dx, dy) { this.cam.x += dx; this.cam.y += dy; this.clampCam(); this.dirty = true; },
+  /* Zoom entre los niveles de ZOOMS manteniendo fijo el punto de pantalla (ax, ay) */
+  setZoom(px, ax, ay) {
+    px = U.clamp(px, this.ZOOMS[0], this.ZOOMS[this.ZOOMS.length - 1]);
+    if (px === this.PX) return;
+    if (ax == null) { ax = this.vw / 2; ay = this.vh / 2; }
+    const wx = (this.cam.x + ax) / this.TS, wy = (this.cam.y + ay) / this.TS;
+    this.PX = px; this.TS = this.AT * px;
+    this.cam.x = wx * this.TS - ax; this.cam.y = wy * this.TS - ay;
+    this.clampCam(); this.dirty = true;
+  },
+  zoomStep(dir, ax, ay) {
+    const i = this.ZOOMS.indexOf(this.PX);
+    const j = U.clamp((i < 0 ? 1 : i) + dir, 0, this.ZOOMS.length - 1);
+    this.setZoom(this.ZOOMS[j], ax, ay);
+    return this.PX;
+  },
+  /* Píxeles de pantalla por píxel de arte de doble resolución */
+  get HP() { return this.PX / this.HQ; },
+  /* Dibuja un sprite con su versión de doble resolución */
+  d(ctx, cv, x, y, o) {
+    const hi = Art.hi(cv);
+    Art.draw(ctx, hi, x, y, this.HP, o);
+    if (this.rec) {
+      // se guarda dónde quedó cada sprite para saber qué hay bajo el ratón (prueba de transparencia)
+      const s = this.HP, w = hi.width * s, h = hi.height * s;
+      this.picks.push({ t: this.rec, cv: hi, s, w, h, flip: !!(o && o.flip),
+        x: Math.round(x - w / 2), y: Math.round(o && o.center ? y - h / 2 : y - h) });
+    }
+  },
+  picks: [], rec: null, alphaCache: new WeakMap(),
+  /* Héroe u objeto dibujado bajo un punto de la pantalla (coordenadas del lienzo), el de delante primero */
+  pick(mx, my) {
+    const HP = this.HP;
+    const wx = mx + Math.round(this.cam.x / HP) * HP, wy = my + Math.round(this.cam.y / HP) * HP;
+    for (let i = this.picks.length - 1; i >= 0; i--) {
+      const p = this.picks[i];
+      if (wx < p.x || wy < p.y || wx >= p.x + p.w || wy >= p.y + p.h) continue;
+      let px = Math.floor((wx - p.x) / p.s);
+      const py = Math.floor((wy - p.y) / p.s);
+      if (p.flip) px = p.cv.width - 1 - px;
+      let a = this.alphaCache.get(p.cv);
+      if (!a) { a = p.cv.getContext('2d').getImageData(0, 0, p.cv.width, p.cv.height).data; this.alphaCache.set(p.cv, a); }
+      if (a[(py * p.cv.width + px) * 4 + 3] > 140) return p.t;
+    }
+    return null;
+  },
   screenToTile(mx, my) { return { x: Math.floor((mx + this.cam.x) / this.TS), y: Math.floor((my + this.cam.y) / this.TS) }; },
 
   /* Compatibilidad: emoji como sprite pixelado */
-  emoji(ctx, ch, cx, cy, size) { Art.draw(ctx, Art.fromEmoji(ch, Math.max(8, Math.round(size / 3))), cx, cy, 3, { center: true }); },
-  shadow(ctx, cx, cy, w, h) { Art.draw(ctx, Art.shadow(w, h), cx, cy, this.PX, { center: true }); },
+  emoji(ctx, ch, cx, cy, size) { this.d(ctx, Art.fromEmoji(ch, Math.max(8, Math.round(size / 3))), cx, cy, { center: true }); },
+  shadow(ctx, cx, cy, w, h) { this.d(ctx, Art.shadow(w, h), cx, cy, { center: true }); },
 
   /* ---------- Sprites de vegetación y relieve por terreno ---------- */
   vegSprite(t, r) {
@@ -84,7 +132,7 @@ const R = {
 
   /* ---------- Capa de terreno pre-renderizada (resolución de arte) ---------- */
   prerender() {
-    const AT = this.AT, W = G.w, H = G.h, LW = W * AT, LH = H * AT;
+    const AT = this.AT * this.HQ, W = G.w, H = G.h, LW = W * AT, LH = H * AT, M = AT - 1, B = this.HQ;
     const T = G.terrain;
     const PRIO = [3, 2, 4, 5, 1, 2.5, 0];
     const c = document.createElement('canvas'); c.width = LW; c.height = LH;
@@ -92,7 +140,7 @@ const R = {
     const img = x.createImageData(LW, LH);
     const N8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
     const tAt = (px, py) => {
-      const tx = px >> 4, ty = py >> 4, lx = px & 15, ly = py & 15;
+      const tx = (px / AT) | 0, ty = (py / AT) | 0, lx = px - tx * AT, ly = py - ty * AT;
       const t = T[ty * W + tx];
       let best = t, bp = PRIO[t];
       for (const [dx, dy] of N8) {
@@ -100,27 +148,27 @@ const R = {
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const nt = T[ny * W + nx];
         if (PRIO[nt] <= bp) continue;
-        const ddx = dx === 1 ? 15 - lx : dx === -1 ? lx : 0, ddy = dy === 1 ? 15 - ly : dy === -1 ? ly : 0;
-        const d = Math.max(ddx, ddy);
+        const ddx = dx === 1 ? M - lx : dx === -1 ? lx : 0, ddy = dy === 1 ? M - ly : dy === -1 ? ly : 0;
+        const d = Math.max(ddx, ddy) / B;
         if (d >= 6) continue;
-        const th = (6 - d) / 7 * (0.3 + Art.vnoise(px, py, 3, 17) * 1.05);
+        const th = (6 - d) / 7 * (0.3 + Art.vnoise(px, py, 3 * B, 17) * 1.05);
         if (Art.hash(px, py, 23 + nt) < th) { best = nt; bp = PRIO[nt]; }
       }
       return best;
     };
-    const tb = Art.paintTerrain(img, LW, LH, tAt, (G.seed || 1) % 997);
+    const tb = Art.paintTerrain(img, LW, LH, tAt, (G.seed || 1) % 997, B);
     // caminos
     const mask = new Uint8Array(LW * LH);
     const stamp = (cx, cy) => {
-      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
-        if (dx * dx + dy * dy > 7) continue;
+      for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
+        if (dx * dx + dy * dy > 7 * B * B) continue;
         const px = Math.round(cx + dx), py = Math.round(cy + dy);
         if (px >= 0 && py >= 0 && px < LW && py < LH) mask[py * LW + px] = 1;
       }
     };
     for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) {
       if (!G.road[ty * W + tx]) continue;
-      const ax = tx * AT + 8, ay = ty * AT + 8;
+      const ax = tx * AT + AT / 2, ay = ty * AT + AT / 2;
       stamp(ax, ay);
       for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) {
         const nx = tx + dx, ny = ty + dy;
@@ -129,19 +177,21 @@ const R = {
         const steps = AT * 2;
         for (let s = 0; s <= steps; s++) {
           const f = s / steps;
-          const wob = Math.sin((tx * 13 + ty * 7 + s) * 0.35) * 0.8;
+          const wob = Math.sin((tx * 13 + ty * 7 + s / B) * 0.35) * 0.8 * B;
           stamp(ax + dx * AT * f + (dy ? wob : 0), ay + dy * AT * f + (dx ? wob : 0));
         }
       }
     }
-    const RC = ['#b59362', '#c19f6c', '#a8875a'].map(Art.rgb), RE = Art.rgb('#6e5232'), RP = Art.rgb('#8a6c48');
+    const RC = ['#b59362', '#c19f6c', '#a8875a'].map(Art.rgb), RE = Art.rgb('#6e5232'), RP = Art.rgb('#8a6c48'), RD = Art.rgb('#9c7d50');
     const d = img.data;
     for (let py = 0; py < LH; py++) for (let px = 0; px < LW; px++) {
       const i = py * LW + px;
       if (!mask[i]) continue;
       const edge = !mask[i - 1] || !mask[i + 1] || !mask[i - LW] || !mask[i + LW];
       const h = Art.hash(px, py, 41);
-      const col = edge ? RE : h < 0.05 ? RP : RC[Math.floor(Art.hash(px >> 1, py >> 1, 42) * 3)];
+      // borde oscuro, guijarros sueltos y el arcén algo más oscuro que el centro
+      const inner = mask[i - 2] && mask[i + 2] && mask[i - 2 * LW] && mask[i + 2 * LW];
+      const col = edge ? RE : h < 0.05 ? RP : !inner && h < 0.5 ? RD : RC[Math.floor(Art.hash(px >> 1, py >> 1, 42) * 3)];
       d[i * 4] = col[0]; d[i * 4 + 1] = col[1]; d[i * 4 + 2] = col[2];
     }
     x.putImageData(img, 0, 0);
@@ -153,16 +203,16 @@ const R = {
       const t = T[ty * W + tx];
       const bx = tx * AT, by = ty * AT;
       if (o === 2 || t === D.WATER) {
-        const s = this.rockSprite(t);
-        x.drawImage(Art.shadow(20, 5), bx - 2, by + 12);
-        x.drawImage(s, bx + 8 - Math.floor(s.width / 2) + Math.floor(rnd() * 3 - 1), by + 16 - s.height + 1);
+        const s = Art.hi(this.rockSprite(t));
+        x.drawImage(Art.hi(Art.shadow(20, 5)), bx - 2 * B, by + 12 * B);
+        x.drawImage(s, bx + AT / 2 - Math.floor(s.width / 2) + Math.floor(rnd() * 3 - 1) * B, by + AT - s.height + B);
       } else {
         const pts = [[4, 9], [12, 10], [8, 16]];
         for (const [ox, oy] of pts) {
-          const s = this.vegSprite(t, rnd());
-          const cx = bx + ox + Math.floor(rnd() * 3 - 1), cy = by + oy;
-          x.drawImage(Art.shadow(10, 3), cx - 5, cy - 2);
-          x.drawImage(s, cx - Math.floor(s.width / 2), cy - s.height + 1);
+          const s = Art.hi(this.vegSprite(t, rnd()));
+          const cx = bx + ox * B + Math.floor(rnd() * 3 - 1) * B, cy = by + oy * B;
+          x.drawImage(Art.hi(Art.shadow(10, 3)), cx - 5 * B, cy - 2 * B);
+          x.drawImage(s, cx - Math.floor(s.width / 2), cy - s.height + B);
         }
       }
     }
@@ -188,7 +238,7 @@ const R = {
   },
   /* Niebla con tramado ordenado: 8 subpíxeles por casilla */
   updateFog() {
-    const W = G.w, H = G.h, S = 8;
+    const W = G.w, H = G.h, S = 16;
     if (!this.fogCv || this.fogCv.width !== W * S) {
       this.fogCv = document.createElement('canvas'); this.fogCv.width = W * S; this.fogCv.height = H * S;
       this.fogMini = document.createElement('canvas'); this.fogMini.width = W; this.fogMini.height = H;
@@ -243,7 +293,7 @@ const R = {
     const TS = this.TS, a = this.heroAnim;
     if (a && a.id === h.id) {
       const t = U.clamp((performance.now() - a.t0) / a.ms, 0, 1);
-      const snap = v => Math.round(v / this.PX) * this.PX;
+      const snap = v => Math.round(v / this.HP) * this.HP;
       return { x: snap((a.fx + (h.x - a.fx) * t) * TS), y: snap((a.fy + (h.y - a.fy) * t) * TS) };
     }
     return { x: h.x * TS, y: h.y * TS };
@@ -265,10 +315,11 @@ const R = {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#07080b'; ctx.fillRect(0, 0, this.vw, this.vh);
-    const cx = Math.round(this.cam.x / PX) * PX, cy = Math.round(this.cam.y / PX) * PX;
-    const sx = Math.max(0, cx / PX), sy = Math.max(0, cy / PX);
-    const sw = Math.min(this.layer.width - sx, Math.ceil(this.vw / PX) + 2), sh = Math.min(this.layer.height - sy, Math.ceil(this.vh / PX) + 2);
-    if (sw > 0 && sh > 0) ctx.drawImage(this.layer, sx, sy, sw, sh, sx * PX - cx, sy * PX - cy, sw * PX, sh * PX);
+    const HP = this.HP;
+    const cx = Math.round(this.cam.x / HP) * HP, cy = Math.round(this.cam.y / HP) * HP;
+    const sx = Math.max(0, cx / HP), sy = Math.max(0, cy / HP);
+    const sw = Math.min(this.layer.width - sx, Math.ceil(this.vw / HP) + 2), sh = Math.min(this.layer.height - sy, Math.ceil(this.vh / HP) + 2);
+    if (sw > 0 && sh > 0) ctx.drawImage(this.layer, sx, sy, sw, sh, sx * HP - cx, sy * HP - cy, sw * HP, sh * HP);
     ctx.save();
     ctx.translate(-cx, -cy);
 
@@ -280,10 +331,11 @@ const R = {
 
     if (UI.prefs.grid) {
       ctx.fillStyle = 'rgba(0,0,0,0.18)';
-      for (let x = x0; x <= x1 + 1; x++) for (let y = y0; y <= y1; y++) for (let k = 0; k < this.AT; k += 2) ctx.fillRect(x * TS, y * TS + k * PX, PX, PX);
-      for (let y = y0; y <= y1 + 1; y++) for (let x = x0; x <= x1; x++) for (let k = 0; k < this.AT; k += 2) ctx.fillRect(x * TS + k * PX, y * TS, PX, PX);
+      for (let x = x0; x <= x1 + 1; x++) for (let y = y0; y <= y1; y++) for (let k = 0; k < TS; k += 2 * HP) ctx.fillRect(x * TS, y * TS + k, HP, HP);
+      for (let y = y0; y <= y1 + 1; y++) for (let x = x0; x <= x1; x++) for (let k = 0; k < TS; k += 2 * HP) ctx.fillRect(x * TS + k, y * TS, HP, HP);
     }
-    if (this.hover && Game.inb(this.hover.x, this.hover.y)) this.drawBrackets(ctx, this.hover.x, this.hover.y, '#fff2b8');
+    const hv = this.hover;
+    if (hv && Game.inb(hv.x, hv.y)) this.drawBrackets(ctx, hv.x, hv.y, hv.col || '#fff2b8', hv.w, hv.h);
     const path = UI.path, selH = UI.selHero();
     if (path && selH) this.drawPath(ctx, path);
 
@@ -291,15 +343,18 @@ const R = {
     for (const o of G.objects) if (o.x >= x0 && o.x <= x1 && o.y >= y0 && o.y <= y1 && vis(o.x, o.y)) items.push({ y: o.y, k: 0, o });
     for (const h of G.heroes) if (h.x >= x0 - 1 && h.x <= x1 + 1 && h.y >= y0 - 1 && h.y <= y1 + 1 && vis(h.x, h.y)) items.push({ y: h.y, k: 1, h });
     items.sort((a, b) => a.y - b.y || a.k - b.k);
+    this.picks = [];
     for (const it of items) {
+      this.rec = it.k === 0 ? { o: it.o, x: it.o.x, y: it.o.y } : { h: it.h, x: it.h.x, y: it.h.y };
       if (it.k === 0) this.drawObj(ctx, it.o);
       else this.drawHero(ctx, it.h, it.h === selH);
     }
+    this.rec = null;
 
     // niebla con tramado
     ctx.imageSmoothingEnabled = false;
     ctx.save();
-    ctx.scale(TS / 8, TS / 8);
+    ctx.scale(TS / 16, TS / 16);
     ctx.drawImage(this.fogCv, 0, 0);
     ctx.restore();
     ctx.restore();
@@ -317,15 +372,16 @@ const R = {
       ctx.textAlign = 'left';
       ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(20,14,28,.95)'; ctx.strokeText(f.text, sx, fy);
       ctx.fillStyle = f.color; ctx.fillText(f.text, sx, fy);
-      if (f.icon) Art.draw(ctx, f.icon, sx + tw + 4 + f.icon.width, fy + 2, 2);
+      if (f.icon) Art.draw(ctx, Art.hi(f.icon), sx + tw + 4 + f.icon.width, fy + 2, 1);
     }
     ctx.globalAlpha = 1;
     this.drawMinimap();
   },
-  drawBrackets(ctx, tx, ty, col) {
-    const TS = this.TS, PX = this.PX, x = tx * TS, y = ty * TS, L = 4 * PX;
+  drawBrackets(ctx, tx, ty, col, tw, th) {
+    const TS = this.TS, PX = this.HP, x = tx * TS, y = ty * TS, L = 6 * PX;
+    const W = (tw || 1) * TS, H = (th || 1) * TS;
     ctx.fillStyle = col;
-    for (const [ox, oy, sx, sy] of [[0, 0, 1, 1], [TS - PX, 0, -1, 1], [0, TS - PX, 1, -1], [TS - PX, TS - PX, -1, -1]]) {
+    for (const [ox, oy, sx, sy] of [[0, 0, 1, 1], [W - PX, 0, -1, 1], [0, H - PX, 1, -1], [W - PX, H - PX, -1, -1]]) {
       ctx.fillRect(x + ox + (sx < 0 ? -L + PX : 0), y + oy, L, PX);
       ctx.fillRect(x + ox, y + oy + (sy < 0 ? -L + PX : 0), PX, L);
     }
@@ -338,44 +394,44 @@ const R = {
       const mx = s.x * TS + TS / 2, my = s.y * TS + TS / 2;
       const col = s.day === 0 ? green : red;
       if (i === path.length - 1) {
-        if (s.combat) Art.draw(ctx, Art.spr('mk_fight'), mx, my, PX, { center: true });
-        else if (s.interact) Art.draw(ctx, Art.spr('mk_hand'), mx, my, PX, { center: true });
-        else Art.draw(ctx, Art.spr('mk_x', { x: col }, col), mx, my, PX, { center: true });
+        if (s.combat) this.d(ctx, Art.spr('mk_fight'), mx, my, { center: true });
+        else if (s.interact) this.d(ctx, Art.spr('mk_hand'), mx, my, { center: true });
+        else this.d(ctx, Art.spr('mk_x', { x: col }, col), mx, my, { center: true });
         if (s.day > 0) {
-          const t = String(s.day + 1);
-          Art.text(ctx, t, mx - Art.textWidth(t, PX) / 2, my + 7 * PX, PX, '#ffd7b0', '#1b1426');
+          const t = String(s.day + 1), fs = Math.max(2, Math.round(PX * 0.75));
+          Art.text(ctx, t, Math.round(mx - Art.textWidth(t, fs) / 2), my + 7 * PX, fs, '#ffd7b0', '#1b1426');
         }
       } else {
-        Art.draw(ctx, Art.spr('mk_dot', { x: col }, col), mx, my, PX, { center: true });
+        this.d(ctx, Art.spr('mk_dot', { x: col }, col), mx, my, { center: true });
       }
     }
   },
   drawObj(ctx, o) {
     const TS = this.TS, PX = this.PX, mx = o.x * TS + TS / 2, by = o.y * TS + TS;
     switch (o.type) {
-      case 'castle': Art.draw(ctx, Art.castle(o.fac, o.owner), mx, by + 2 * PX, PX); break;
-      case 'mine': Art.draw(ctx, Art.mine(o.kind, o.owner), mx, by + PX, PX); break;
+      case 'castle': this.d(ctx, Art.castle(o.fac, o.owner), mx, by + 2 * PX); break;
+      case 'mine': this.d(ctx, Art.mine(o.kind, o.owner), mx, by + PX); break;
       case 'res':
         this.shadow(ctx, mx, by - 4 * PX, 14, 4);
-        Art.draw(ctx, Art.spr('res_' + o.res), mx, by - PX, PX);
+        this.d(ctx, Art.spr('res_' + o.res), mx, by - PX);
         break;
-      case 'urn': this.shadow(ctx, mx, by - 4 * PX, 10, 3); Art.draw(ctx, Art.spr('urn'), mx, by - 2 * PX, PX); break;
-      case 'chest': this.shadow(ctx, mx, by - 4 * PX, 14, 4); Art.draw(ctx, Art.spr('chest'), mx, by - PX, PX); break;
+      case 'urn': this.shadow(ctx, mx, by - 4 * PX, 10, 3); this.d(ctx, Art.spr('urn'), mx, by - 2 * PX); break;
+      case 'chest': this.shadow(ctx, mx, by - 4 * PX, 14, 4); this.d(ctx, Art.spr('chest'), mx, by - PX); break;
       case 'art':
-        Art.draw(ctx, Art.ring(14, 5, '#ffe27a'), mx, by - 5 * PX, PX, { center: true });
-        Art.draw(ctx, Art.ring(10, 3, '#fff6c8'), mx, by - 5 * PX, PX, { center: true });
-        Art.draw(ctx, Art.artifact(o.art), mx, by - 5 * PX, PX);
+        this.d(ctx, Art.ring(14, 5, '#ffe27a'), mx, by - 5 * PX, { center: true });
+        this.d(ctx, Art.ring(10, 3, '#fff6c8'), mx, by - 5 * PX, { center: true });
+        this.d(ctx, Art.artifact(o.art), mx, by - 5 * PX);
         break;
       case 'monster': {
         const s = Art.creature(o.cid);
         this.shadow(ctx, mx, by - 4 * PX, Math.min(20, s.width - 2), 4);
-        Art.draw(ctx, s, mx, by - 2 * PX, PX, { flip: true });
+        this.d(ctx, s, mx, by - 2 * PX, { flip: true });
         break;
       }
-      case 'site': Art.draw(ctx, Art.spr('site_' + o.kind), mx, by - PX, PX); break;
+      case 'site': this.d(ctx, Art.spr('site_' + o.kind), mx, by - PX); break;
       case 'dwelling':
-        Art.draw(ctx, Art.spr('tent', o.owner >= 0 ? { F: Game.ownerColor(o.owner) } : null, 'o' + o.owner), mx - 2 * PX, by - PX, PX);
-        Art.draw(ctx, Art.creature(o.cid), mx + 9 * PX, by, 2, { flip: true });
+        this.d(ctx, Art.spr('tent', o.owner >= 0 ? { F: Game.ownerColor(o.owner) } : null, 'o' + o.owner), mx - 2 * PX, by - PX);
+        Art.draw(ctx, Art.hi(Art.creature(o.cid)), mx + 9 * PX, by, Math.max(1, Math.round(PX / 3)), { flip: true });
         break;
     }
   },
@@ -384,8 +440,8 @@ const R = {
     const p = this.heroPos(h);
     const mx = p.x + TS / 2, by = p.y + TS;
     this.shadow(ctx, mx, by - 4 * PX, 16, 5);
-    if (sel) Art.draw(ctx, Art.ring(20, 7, '#ffe27a'), mx, by - 4 * PX, PX, { center: true });
-    Art.draw(ctx, Art.heroMap(h), mx, by - PX, PX, { flip: h.face === -1 });
+    if (sel) this.d(ctx, Art.ring(20, 7, '#ffe27a'), mx, by - 4 * PX, { center: true });
+    this.d(ctx, Art.heroMap(h), mx, by - PX, { flip: h.face === -1 });
   },
 
   drawMinimap() {
