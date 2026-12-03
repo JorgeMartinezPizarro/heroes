@@ -45,46 +45,58 @@ function cr(id, name, fac, tier, att, def, min, max, hp, spd, gr, gold, emoji, a
 cr('lancero', 'Lancero', 'alba', 1, 4, 5, 1, 3, 10, 4, 14, 60, '💂');
 cr('ballestero', 'Ballestero', 'alba', 2, 6, 3, 2, 3, 10, 4, 9, 140, '🏹', { shots: 10 });
 cr('grifo', 'Grifo', 'alba', 3, 8, 8, 3, 6, 25, 6, 6, 260, '🦅', { fly: 1, retal2: 1 });
-cr('caballero', 'Caballero', 'alba', 4, 14, 12, 8, 14, 70, 7, 3, 1000, '🏇', { charge: 1 });
-cr('serafin', 'Serafín', 'alba', 5, 20, 20, 30, 45, 200, 9, 1, 3200, '👼', { fly: 1 }, 2);
+cr('monje', 'Monje', 'alba', 4, 11, 9, 5, 9, 32, 5, 4, 550, '🙏', { shots: 12 });
+cr('caballero', 'Caballero', 'alba', 5, 14, 12, 8, 14, 70, 7, 3, 1000, '🏇', { charge: 1 });
+cr('serafin', 'Serafín', 'alba', 6, 20, 20, 30, 45, 200, 9, 1, 3200, '👼', { fly: 1 }, 2);
 // Bosque Esmeralda
 cr('hada', 'Hada', 'bosque', 1, 3, 2, 1, 2, 5, 7, 16, 45, '🧚', { fly: 1 });
 cr('arquero', 'Arquero élfico', 'bosque', 2, 8, 5, 2, 4, 14, 6, 8, 180, '🧝', { shots: 12, double: 1 });
 cr('lobo', 'Lobo gris', 'bosque', 3, 9, 6, 4, 7, 28, 8, 6, 290, '🐺');
-cr('unicornio', 'Unicornio', 'bosque', 4, 14, 12, 12, 18, 90, 7, 3, 1050, '🦄', { resist: 1 });
-cr('dragon_verde', 'Dragón esmeralda', 'bosque', 5, 20, 18, 30, 50, 200, 10, 1, 3300, '🐉', { fly: 1 }, 2);
+cr('ent', 'Guardián arbóreo', 'bosque', 4, 9, 14, 5, 9, 55, 3, 4, 520, '🌳', { retal2: 1 });
+cr('unicornio', 'Unicornio', 'bosque', 5, 14, 12, 12, 18, 90, 7, 3, 1050, '🦄', { resist: 1 });
+cr('dragon_verde', 'Dragón esmeralda', 'bosque', 6, 20, 18, 30, 50, 200, 10, 1, 3300, '🐉', { fly: 1 }, 2);
 // Torre Arcana
 cr('buho', 'Búho arcano', 'torre', 1, 4, 3, 1, 3, 6, 7, 14, 55, '🦉', { fly: 1 });
 cr('golem', 'Gólem de piedra', 'torre', 2, 6, 9, 3, 5, 24, 3, 7, 170, '🗿', { resist: 1 });
 cr('mago', 'Mago', 'torre', 3, 10, 7, 6, 9, 25, 5, 5, 350, '🧙', { shots: 16, noPenalty: 1 });
-cr('genio', 'Genio', 'torre', 4, 13, 12, 12, 16, 55, 9, 3, 950, '🧞', { fly: 1 });
-cr('tormenta', 'Señor de la tormenta', 'torre', 5, 20, 20, 30, 40, 220, 7, 1, 3300, '⛈️', { shots: 12 }, 2);
+cr('naga', 'Naga', 'torre', 4, 12, 11, 7, 11, 42, 5, 4, 600, '🐍', { noRetal: 1 });
+cr('genio', 'Genio', 'torre', 5, 13, 12, 12, 16, 55, 9, 3, 950, '🧞', { fly: 1 });
+cr('tormenta', 'Señor de la tormenta', 'torre', 6, 20, 20, 30, 40, 220, 7, 1, 3300, '⛈️', { shots: 12 }, 2);
 // Necrópolis
 cr('esqueleto', 'Esqueleto', 'necro', 1, 5, 4, 1, 3, 6, 4, 15, 55, '💀');
 cr('zombi', 'Zombi', 'necro', 2, 5, 5, 2, 3, 20, 3, 9, 120, '🧟');
 cr('espectro', 'Espectro', 'necro', 3, 8, 7, 3, 6, 22, 7, 6, 270, '👻', { fly: 1 });
-cr('vampiro', 'Vampiro', 'necro', 4, 12, 10, 6, 10, 45, 8, 3, 950, '🧛', { fly: 1, drain: 1, noRetal: 1 });
-cr('liche', 'Liche', 'necro', 5, 19, 17, 25, 40, 180, 6, 1, 3000, '☠️', { shots: 12 }, 2);
+cr('jinete', 'Jinete oscuro', 'necro', 4, 12, 10, 7, 12, 45, 7, 4, 600, '🐴', { charge: 1 });
+cr('vampiro', 'Vampiro', 'necro', 5, 12, 10, 6, 10, 45, 8, 3, 950, '🧛', { fly: 1, drain: 1, noRetal: 1 });
+cr('liche', 'Liche', 'necro', 6, 19, 17, 25, 40, 180, 6, 1, 3000, '☠️', { shots: 12 }, 2);
 // Abismo
 cr('diablillo', 'Diablillo', 'abismo', 1, 4, 3, 1, 3, 5, 6, 15, 50, '👿');
 cr('can', 'Can infernal', 'abismo', 2, 7, 5, 2, 4, 15, 7, 8, 160, '🐕', { double: 1 });
 cr('demonio', 'Demonio', 'abismo', 3, 10, 10, 5, 8, 35, 5, 5, 320, '😈');
-cr('efrit', 'Efrit', 'abismo', 4, 14, 11, 12, 16, 55, 9, 3, 1000, '🔥', { fly: 1 });
-cr('senor_abismo', 'Señor del Abismo', 'abismo', 5, 22, 18, 30, 45, 220, 8, 1, 3200, '👹', { pierce: 1 }, 2);
+cr('sucubo', 'Súcubo', 'abismo', 4, 11, 8, 6, 10, 36, 6, 4, 580, '💋', { shots: 10 });
+cr('efrit', 'Efrit', 'abismo', 5, 14, 11, 12, 16, 55, 9, 3, 1000, '🔥', { fly: 1 });
+cr('senor_abismo', 'Señor del Abismo', 'abismo', 6, 22, 18, 30, 45, 220, 8, 1, 3200, '👹', { pierce: 1 }, 2);
 // Clanes Salvajes
 cr('goblin', 'Goblin', 'clanes', 1, 4, 2, 1, 3, 5, 6, 16, 40, '👺');
 cr('jabali', 'Jabalí de guerra', 'clanes', 2, 7, 4, 2, 5, 14, 7, 9, 130, '🐗', { charge: 1 });
 cr('orco', 'Orco hachero', 'clanes', 3, 8, 5, 4, 7, 22, 4, 6, 280, '🪓', { shots: 10 });
-cr('trol', 'Trol', 'clanes', 4, 13, 8, 8, 14, 75, 5, 3, 900, '🧌', { regen: 1 });
-cr('behemot', 'Behemot', 'clanes', 5, 20, 16, 35, 50, 240, 7, 1, 3000, '🦏', { pierce: 1 }, 2);
+cr('ogro', 'Ogro', 'clanes', 4, 13, 9, 7, 13, 50, 4, 4, 520, '🍖');
+cr('trol', 'Trol', 'clanes', 5, 13, 8, 8, 14, 75, 5, 3, 900, '🧌', { regen: 1 });
+cr('behemot', 'Behemot', 'clanes', 6, 20, 16, 35, 50, 240, 7, 1, 3000, '🦏', { pierce: 1 }, 2);
 // Neutrales
 cr('rata', 'Rata gigante', 'neutral', 1, 3, 2, 1, 2, 4, 6, 0, 30, '🐀');
 cr('arana', 'Araña gigante', 'neutral', 2, 6, 6, 2, 4, 15, 5, 0, 130, '🕷️');
 cr('serpiente', 'Serpiente', 'neutral', 2, 7, 5, 2, 5, 16, 6, 0, 140, '🐍');
 cr('oso', 'Oso pardo', 'neutral', 3, 9, 9, 4, 8, 35, 5, 0, 300, '🐻');
 cr('escorpion', 'Escorpión gigante', 'neutral', 3, 10, 9, 4, 7, 30, 6, 0, 320, '🦂', { pierce: 1 });
-cr('manticora', 'Mantícora', 'neutral', 4, 14, 12, 10, 16, 70, 8, 0, 1000, '🦁', { fly: 1 });
-cr('dragon_rojo', 'Dragón rojo', 'neutral', 5, 24, 22, 40, 55, 280, 10, 0, 4000, '🐲', { fly: 1 }, 3);
+cr('manticora', 'Mantícora', 'neutral', 5, 14, 12, 10, 16, 70, 8, 0, 1000, '🦁', { fly: 1 });
+cr('dragon_rojo', 'Dragón rojo', 'neutral', 6, 24, 22, 40, 55, 280, 10, 0, 4000, '🐲', { fly: 1 }, 3);
+cr('murcielago', 'Murciélago gigante', 'neutral', 1, 3, 2, 1, 3, 5, 9, 0, 40, '🦇', { fly: 1 });
+cr('bandido', 'Bandido', 'neutral', 2, 6, 4, 2, 4, 12, 6, 0, 110, '🗡️', { double: 1 });
+cr('harpia', 'Arpía', 'neutral', 3, 9, 6, 3, 7, 25, 8, 0, 280, '🪶', { fly: 1, noRetal: 1 });
+cr('minotauro', 'Minotauro', 'neutral', 4, 13, 11, 8, 12, 50, 6, 0, 650, '🐂');
+cr('hidra', 'Hidra', 'neutral', 5, 16, 15, 15, 22, 110, 5, 0, 1300, '🐉', { retal2: 1, regen: 1 });
+cr('fenix', 'Fénix', 'neutral', 6, 22, 18, 30, 45, 220, 11, 0, 3800, '🐦', { fly: 1, resist: 1 }, 2);
 
 D.ABIL = {
   fly: 'Vuela', shots: 'Ataque a distancia', double: 'Ataca dos veces', noRetal: 'El enemigo no responde',
@@ -92,7 +104,8 @@ D.ABIL = {
   retal2: 'Responde dos veces por ronda', charge: 'Carga: +5% daño por casilla recorrida', noPenalty: 'Sin penalización cuerpo a cuerpo',
 };
 D.unitValue = cid => D.CR[cid].gold + 500 * (D.CR[cid].crystal || 0);
-D.CR_BY_TIER = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+D.TIERS = 6;
+D.CR_BY_TIER = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
 for (const c of Object.values(D.CR)) D.CR_BY_TIER[c.tier].push(c.id);
 
 D.creatureTip = function (cid, extra) {
@@ -107,37 +120,37 @@ D.creatureTip = function (cid, extra) {
 D.FACTIONS = [
   {
     id: 'alba', name: 'Alianza del Alba', terrain: 0, color: '#e2bd4f', classes: [['Caballero', 'Caballera'], ['Clérigo', 'Clériga']],
-    creatures: ['lancero', 'ballestero', 'grifo', 'caballero', 'serafin'],
+    creatures: ['lancero', 'ballestero', 'grifo', 'monje', 'caballero', 'serafin'],
     special: { name: 'Catedral', desc: 'Los héroes que la visiten ganan +1 Defensa (una vez).', visit: 'def' },
     names: [['Aldric', 0], ['Isolde', 1], ['Gareth', 0], ['Elena', 1], ['Rowan', 0], ['Brenna', 1], ['Tristán', 0], ['Leonor', 1]],
   },
   {
     id: 'bosque', name: 'Bosque Esmeralda', terrain: 0, color: '#4fb35a', classes: [['Guardabosques', 'Guardabosques'], ['Druida', 'Druida']],
-    creatures: ['hada', 'arquero', 'lobo', 'unicornio', 'dragon_verde'],
+    creatures: ['hada', 'arquero', 'lobo', 'ent', 'unicornio', 'dragon_verde'],
     special: { name: 'Arboleda sagrada', desc: 'Produce +2 de madera y +1 de cristal al día.', income: { wood: 2, crystal: 1 } },
     names: [['Sylvan', 0], ['Aerin', 1], ['Thalion', 0], ['Lirael', 1], ['Fenwick', 0], ['Nimue', 1], ['Eldrin', 0], ['Yara', 1]],
   },
   {
     id: 'torre', name: 'Torre Arcana', terrain: 3, color: '#6fb7e8', classes: [['Alquimista', 'Alquimista'], ['Mago', 'Maga']],
-    creatures: ['buho', 'golem', 'mago', 'genio', 'tormenta'],
+    creatures: ['buho', 'golem', 'mago', 'naga', 'genio', 'tormenta'],
     special: { name: 'Biblioteca arcana', desc: 'Los héroes que la visiten ganan +1 Inteligencia (una vez).', visit: 'int' },
     names: [['Merrow', 0], ['Cassia', 1], ['Thorne', 0], ['Vesna', 1], ['Orrin', 0], ['Selene', 1], ['Dorian', 0], ['Ilsa', 1]],
   },
   {
     id: 'necro', name: 'Necrópolis', terrain: 1, color: '#9b7bc8', classes: [['Caballero oscuro', 'Caballera oscura'], ['Nigromante', 'Nigromante']],
-    creatures: ['esqueleto', 'zombi', 'espectro', 'vampiro', 'liche'],
+    creatures: ['esqueleto', 'zombi', 'espectro', 'jinete', 'vampiro', 'liche'],
     special: { name: 'Cripta profunda', desc: '+8 esqueletos cada semana.', growth: { 1: 8 } },
     names: [['Mordak', 0], ['Morwen', 1], ['Kael', 0], ['Sorrah', 1], ['Draven', 0], ['Nyx', 1], ['Vex', 0], ['Lilith', 1]],
   },
   {
     id: 'abismo', name: 'Abismo', terrain: 5, color: '#e0603a', classes: [['Demonólogo', 'Demonóloga'], ['Brujo', 'Bruja']],
-    creatures: ['diablillo', 'can', 'demonio', 'efrit', 'senor_abismo'],
+    creatures: ['diablillo', 'can', 'demonio', 'sucubo', 'efrit', 'senor_abismo'],
     special: { name: 'Portal del abismo', desc: 'Los héroes que lo visiten ganan +1 Potencia (una vez).', visit: 'pow' },
     names: [['Azrok', 0], ['Zyra', 1], ['Malek', 0], ['Vorna', 1], ['Kragg', 0], ['Belith', 1], ['Xul', 0], ['Ashara', 1]],
   },
   {
     id: 'clanes', name: 'Clanes Salvajes', terrain: 2, color: '#c98a3e', classes: [['Bárbaro', 'Bárbara'], ['Chamán', 'Chamana']],
-    creatures: ['goblin', 'jabali', 'orco', 'trol', 'behemot'],
+    creatures: ['goblin', 'jabali', 'orco', 'ogro', 'trol', 'behemot'],
     special: { name: 'Arena de sangre', desc: 'Los héroes que la visiten ganan +1 Fuerza (una vez).', visit: 'att' },
     names: [['Grom', 0], ['Ursa', 1], ['Thrak', 0], ['Kira', 1], ['Brug', 0], ['Sheva', 1], ['Magnus', 0], ['Rokka', 1]],
   },
@@ -164,11 +177,12 @@ D.BUILDINGS = {
   dw1: { tier: 1, cost: { gold: 400, wood: 5 }, req: [] },
   dw2: { tier: 2, cost: { gold: 1000, wood: 5, ore: 5 }, req: ['dw1'] },
   dw3: { tier: 3, cost: { gold: 1500, wood: 5, ore: 10 }, req: ['dw2', 'fort'] },
-  dw4: { tier: 4, cost: { gold: 3000, wood: 10, ore: 10, crystal: 3 }, req: ['dw3', 'mage1'] },
-  dw5: { tier: 5, cost: { gold: 6000, wood: 15, ore: 15, crystal: 10 }, req: ['dw4', 'citadel'] },
+  dw4: { tier: 4, cost: { gold: 2000, wood: 5, ore: 5 }, req: ['dw3'] },
+  dw5: { tier: 5, cost: { gold: 3000, wood: 10, ore: 10, crystal: 3 }, req: ['dw4', 'mage1'] },
+  dw6: { tier: 6, cost: { gold: 6000, wood: 15, ore: 15, crystal: 10 }, req: ['dw5', 'citadel'] },
   special: { special: true, cost: { gold: 2500, wood: 5, ore: 5 }, req: ['fort'] },
 };
-D.BUILD_ORDER = ['hall1', 'hall2', 'hall3', 'fort', 'citadel', 'castle', 'tavern', 'market', 'mage1', 'mage2', 'mage3', 'special', 'dw1', 'dw2', 'dw3', 'dw4', 'dw5'];
+D.BUILD_ORDER = ['hall1', 'hall2', 'hall3', 'fort', 'citadel', 'castle', 'tavern', 'market', 'mage1', 'mage2', 'mage3', 'special', 'dw1', 'dw2', 'dw3', 'dw4', 'dw5', 'dw6'];
 D.bName = function (bid, fac) {
   const b = D.BUILDINGS[bid];
   if (b.tier) return 'Vivienda: ' + D.CR[D.FACTIONS[fac].creatures[b.tier - 1]].name;
@@ -249,6 +263,15 @@ D.ARTIFACTS = {
   amuleto: { name: 'Amuleto de celeridad', tier: 3, icon: '📿', b: { speed: 1, move: 300 } },
   caliz: { name: 'Cáliz eterno', tier: 3, icon: '🏆', b: { int: 3, pow: 3 } },
   estandarte: { name: 'Estandarte del león', tier: 3, icon: '🚩', b: { hp: 5, def: 2 } },
+  guantes: { name: 'Guanteletes de hierro', tier: 1, icon: '🧤', b: { att: 1, def: 1 } },
+  herradura: { name: 'Herradura de la suerte', tier: 1, icon: '🍀', b: { move: 400 } },
+  gema: { name: 'Gema de la fortuna', tier: 1, icon: '💎', b: { gold: 250 } },
+  lanza: { name: 'Lanza del dragón', tier: 2, icon: '🔱', b: { att: 3, def: 1 } },
+  armadura: { name: 'Coraza de mithril', tier: 2, icon: '🛡️', b: { def: 4, hp: 1 } },
+  tiara: { name: 'Diadema de la sabiduría', tier: 2, icon: '💠', b: { int: 3, pow: 1 } },
+  cuerno: { name: 'Cuerno de guerra', tier: 2, icon: '📯', b: { speed: 1 } },
+  cetro: { name: 'Cetro del archimago', tier: 3, icon: '✴️', b: { pow: 4, int: 2 } },
+  cinturon: { name: 'Cinturón del gigante', tier: 3, icon: '🎗️', b: { hp: 6, att: 2 } },
 };
 D.BONUS_NAME = { att: 'Fuerza', def: 'Defensa', int: 'Inteligencia', pow: 'Potencia', move: 'Movimiento', vision: 'Visión', gold: 'Oro al día', hp: 'Vida de las criaturas', speed: 'Velocidad de las criaturas' };
 D.ART_BY_TIER = { 1: [], 2: [], 3: [] };
@@ -277,6 +300,16 @@ D.SITES = {
   stable: { name: 'Establo', icon: '🐎', desc: '+500 de movimiento hoy (una vez al día).' },
   tower: { name: 'Torre de vigía', icon: '🗼', desc: 'Revela el terreno en un gran radio.' },
   academy: { name: 'Academia en ruinas', icon: '🎓', desc: '+1000 de experiencia (una vez por héroe).' },
+  windmill: { name: 'Molino', icon: '🌾', desc: 'Cada semana guarda unos recursos para el primero que lo visite.', spr: 'obj_windmill' },
+  tree: { name: 'Árbol del conocimiento', icon: '🌳', desc: 'El héroe sube un nivel (una vez por héroe).', spr: 'obj_tree' },
+};
+D.PICKUPS = {
+  campfire: { name: 'Hoguera abandonada', desc: 'Oro y algún recurso olvidados junto al fuego.', spr: 'obj_campfire' },
+  wagon: { name: 'Carro abandonado', desc: 'Puede llevar un artefacto o recursos... o nada.', spr: 'obj_wagon' },
+  remains: { name: 'Restos de un aventurero', desc: 'Quizá conserve algo de valor.', spr: 'obj_remains' },
+};
+D.BANKS = {
+  crypt: { name: 'Cripta', desc: 'Custodiada por muertos vivientes. Guarda oro y, a veces, un artefacto.', spr: 'obj_crypt' },
 };
 
 /* ---------- Experiencia ---------- */
@@ -290,9 +323,18 @@ D.xpForLevel = function (L) {
 D.LEVEL_WEIGHTS = [{ att: 35, def: 35, int: 15, pow: 15 }, { att: 15, def: 15, int: 35, pow: 35 }];
 
 D.countWord = n => n < 5 ? 'Unos pocos (1-4)' : n < 10 ? 'Varios (5-9)' : n < 20 ? 'Un grupo (10-19)' : n < 50 ? 'Muchos (20-49)' : n < 100 ? 'Una horda (50-99)' : 'Una legión (100+)';
-D.DIFFICULTY = ['Fácil', 'Normal', 'Difícil'];
+D.DIFFICULTY = ['Fácil', 'Normal', 'Difícil', 'Experto'];
 D.START_RES = [
   { gold: 10000, wood: 20, ore: 20, crystal: 8 },
   { gold: 7500, wood: 15, ore: 15, crystal: 5 },
   { gold: 5000, wood: 10, ore: 10, crystal: 3 },
+  { gold: 3500, wood: 6, ore: 6, crystal: 2 },
+];
+/* Ventajas de la IA según la dificultad: ingresos, crecimiento de criaturas, recursos iniciales, días de tregua
+   y lo segura que quiere estar antes de atacar (relación de fuerzas) */
+D.AI_LEVEL = [
+  { income: 0.85, growth: 1, start: 1, truce: 10, attack: 1.6, fight: 1.6 },
+  { income: 1, growth: 1, start: 1, truce: 6, attack: 1.35, fight: 1.5 },
+  { income: 1.25, growth: 1.15, start: 0, truce: 3, attack: 1.2, fight: 1.35 },
+  { income: 1.5, growth: 1.3, start: 0, truce: 1, attack: 1.1, fight: 1.25 },
 ];

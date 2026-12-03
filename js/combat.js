@@ -1202,7 +1202,7 @@ const Combat = (() => {
       const col = Game.ownerColor(cb.owners[s.side]);
       Art.draw(ctx, shadowHi, cx, bottom - 3 * S, S, { center: true });
       Art.draw(ctx, Art.hi(Art.ring(14, 4, col)), cx, bottom - 3 * S, S, { center: true });
-      const base = Art.hi(Art.creature(s.cid));
+      const base = Art.hi(Art.breath(Art.creature(s.cid), s.uid, s.d.fly ? 1 : 0.6));
       let spr = base;
       if (s.uid === targetUid) spr = targetCol === '#ff5a4a' ? Art.tint(Art.glow(base, targetCol), '#ff2a1a', 0.42) : Art.glow(base, targetCol);
       else if (s === cb.active) spr = Art.glow(base, '#ffe27a');

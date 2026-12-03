@@ -8,7 +8,7 @@ const R = {
   ZOOMS: [2, 4, 6],
   cam: { x: 0, y: 0 },
   vw: 800, vh: 600, dpr: 1,
-  dirty: true, fogDirty: true, animUntil: 0,
+  dirty: true, fogDirty: true, animUntil: 0, lastAnim: 0,
   heroAnim: null, follow: null, floats: [],
   hover: null, layer: null, fogCv: null, miniBase: null,
 
@@ -20,7 +20,9 @@ const R = {
     new ResizeObserver(() => this.resize()).observe(this.cv.parentElement);
     this.resize();
     const loop = () => {
-      if (G && this.layer && (this.dirty || this.heroAnim || this.floats.length || performance.now() < this.animUntil)) {
+      const now = performance.now();
+      if (G && this.layer && Art.animOn && !UI.inMenu && !UI.combatOpen() && now - this.lastAnim > 120) { this.lastAnim = now; this.dirty = true; }
+      if (G && this.layer && (this.dirty || this.heroAnim || this.floats.length || now < this.animUntil)) {
         this.dirty = false;
         this.draw();
       }
@@ -329,6 +331,7 @@ const R = {
     const ex = p ? p.explored : null;
     const vis = (x, y) => !ex || ex[y * G.w + x];
 
+    if (Art.animOn) this.drawWater(ctx, x0, x1, y0, y1, vis);
     if (UI.prefs.grid) {
       ctx.fillStyle = 'rgba(0,0,0,0.18)';
       for (let x = x0; x <= x1 + 1; x++) for (let y = y0; y <= y1; y++) for (let k = 0; k < TS; k += 2 * HP) ctx.fillRect(x * TS, y * TS + k, HP, HP);
@@ -341,7 +344,7 @@ const R = {
 
     const items = [];
     for (const o of G.objects) if (o.x >= x0 && o.x <= x1 && o.y >= y0 && o.y <= y1 && vis(o.x, o.y)) items.push({ y: o.y, k: 0, o });
-    for (const h of G.heroes) if (h.x >= x0 - 1 && h.x <= x1 + 1 && h.y >= y0 - 1 && h.y <= y1 + 1 && vis(h.x, h.y)) items.push({ y: h.y, k: 1, h });
+    for (const h of G.heroes) if (!h.garrison && h.x >= x0 - 1 && h.x <= x1 + 1 && h.y >= y0 - 1 && h.y <= y1 + 1 && vis(h.x, h.y)) items.push({ y: h.y, k: 1, h });
     items.sort((a, b) => a.y - b.y || a.k - b.k);
     this.picks = [];
     for (const it of items) {
@@ -377,6 +380,24 @@ const R = {
     ctx.globalAlpha = 1;
     this.drawMinimap();
   },
+  /* Destellos que aparecen y desaparecen sobre el agua visible */
+  drawWater(ctx, x0, x1, y0, y1, vis) {
+    const TS = this.TS, HP = this.HP, tick = Math.floor(performance.now() / 420);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const i = y * G.w + x;
+      if (G.terrain[i] !== D.WATER || !vis(x, y)) continue;
+      for (let k = 0; k < 2; k++) {
+        const t = tick + k * 3 + ((x * 7 + y * 13) % 5);
+        const hsh = Art.hash(x * 3 + k, y * 5 + Math.floor(t / 5), 41);
+        if (hsh > 0.22) continue;
+        const ph = t % 5;
+        if (ph > 2) continue;
+        const sx = x * TS + Math.floor(Art.hash(x, y + k, 7) * (TS / HP - 6)) * HP, sy = y * TS + Math.floor(Art.hash(y, x + k, 9) * (TS / HP - 4)) * HP;
+        ctx.fillStyle = ph === 1 ? 'rgba(235,250,255,.85)' : 'rgba(200,235,255,.45)';
+        ctx.fillRect(sx, sy, (ph === 1 ? 4 : 2) * HP, HP);
+      }
+    }
+  },
   drawBrackets(ctx, tx, ty, col, tw, th) {
     const TS = this.TS, PX = this.HP, x = tx * TS, y = ty * TS, L = 6 * PX;
     const W = (tw || 1) * TS, H = (th || 1) * TS;
@@ -409,8 +430,20 @@ const R = {
   drawObj(ctx, o) {
     const TS = this.TS, PX = this.PX, mx = o.x * TS + TS / 2, by = o.y * TS + TS;
     switch (o.type) {
-      case 'castle': this.d(ctx, Art.castle(o.fac, o.owner), mx, by + 2 * PX); break;
-      case 'mine': this.d(ctx, Art.mine(o.kind, o.owner), mx, by + PX); break;
+      case 'castle': {
+        this.d(ctx, Art.castle(o.fac, o.owner, o.owner >= 0 ? Art.phase(o.id, 520) : 0), mx, by + 2 * PX);
+        // un héroe en la guarnición: escudo junto a la puerta
+        if (o.owner >= 0 && Game.garrisonHero(o)) this.d(ctx, Art.stat('def'), mx + 11 * PX, by - 2 * PX);
+        break;
+      }
+      case 'mine': this.d(ctx, Art.mine(o.kind, o.owner, o.owner >= 0 ? Art.phase(o.id, 520) : 0), mx, by + PX); break;
+      case 'campfire':
+        this.shadow(ctx, mx, by - 3 * PX, 14, 4);
+        this.d(ctx, Art.spr(Art.phase(o.id, 170) ? 'obj_campfire2' : 'obj_campfire'), mx, by - PX);
+        break;
+      case 'wagon': this.shadow(ctx, mx, by - 3 * PX, 20, 4); this.d(ctx, Art.spr('obj_wagon'), mx, by - PX); break;
+      case 'remains': this.d(ctx, Art.spr('obj_remains'), mx, by - 2 * PX); break;
+      case 'bank': this.d(ctx, Art.spr(D.BANKS[o.kind].spr), mx, by); break;
       case 'res':
         this.shadow(ctx, mx, by - 4 * PX, 14, 4);
         this.d(ctx, Art.spr('res_' + o.res), mx, by - PX);
@@ -425,13 +458,18 @@ const R = {
       case 'monster': {
         const s = Art.creature(o.cid);
         this.shadow(ctx, mx, by - 4 * PX, Math.min(20, s.width - 2), 4);
-        this.d(ctx, s, mx, by - 2 * PX, { flip: true });
+        this.d(ctx, Art.breath(s, o.id, D.CR[o.cid].fly ? 1 : 0.6), mx, by - 2 * PX, { flip: true });
         break;
       }
-      case 'site': this.d(ctx, Art.spr('site_' + o.kind), mx, by - PX); break;
+      case 'site': {
+        const st = D.SITES[o.kind];
+        const name = o.kind === 'windmill' ? (Art.phase(o.id, 330) ? 'obj_windmill2' : 'obj_windmill') : st.spr || 'site_' + o.kind;
+        this.d(ctx, Art.spr(name), mx, by - PX);
+        break;
+      }
       case 'dwelling':
         this.d(ctx, Art.spr('tent', o.owner >= 0 ? { F: Game.ownerColor(o.owner) } : null, 'o' + o.owner), mx - 2 * PX, by - PX);
-        Art.draw(ctx, Art.hi(Art.creature(o.cid)), mx + 9 * PX, by, Math.max(1, Math.round(PX / 3)), { flip: true });
+        Art.draw(ctx, Art.hi(Art.breath(Art.creature(o.cid), o.id)), mx + 9 * PX, by, Math.max(1, Math.round(PX / 3)), { flip: true });
         break;
     }
   },
@@ -441,7 +479,7 @@ const R = {
     const mx = p.x + TS / 2, by = p.y + TS;
     this.shadow(ctx, mx, by - 4 * PX, 16, 5);
     if (sel) this.d(ctx, Art.ring(20, 7, '#ffe27a'), mx, by - 4 * PX, { center: true });
-    this.d(ctx, Art.heroMap(h), mx, by - PX, { flip: h.face === -1 });
+    this.d(ctx, this.heroAnim && this.heroAnim.id === h.id ? Art.heroMap(h) : Art.breath(Art.heroMap(h), h.id, 0.5, 800), mx, by - PX, { flip: h.face === -1 });
   },
 
   drawMinimap() {
@@ -459,7 +497,7 @@ const R = {
       else if (o.type === 'mine') { m.fillStyle = o.owner >= 0 ? Game.ownerColor(o.owner) : '#c8c8c8'; m.fillRect(o.x * s, o.y * s, s * 1.5, s * 1.5); }
     }
     for (const h of G.heroes) {
-      if (!vis(h.x, h.y)) continue;
+      if (h.garrison || !vis(h.x, h.y)) continue;
       m.fillStyle = '#fff'; m.fillRect(h.x * s - 1, h.y * s - 1, s + 2, s + 2);
       m.fillStyle = Game.ownerColor(h.owner); m.fillRect(h.x * s, h.y * s, s, s);
     }

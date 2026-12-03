@@ -471,7 +471,9 @@ const Art = (() => {
     g.crenels = (x, y, ww, c) => { for (let i = 0; i < ww; i += 3) { g.set(x + i, y, c); g.set(x + i + 1, y, c); } };
     g.flag = (x, y, c) => {
       for (let j = 0; j < 7; j++) g.set(x, y - j, '#3b2a1f');
-      g.rect(x + 1, y - 6, 4, 2, c); g.rect(x + 1, y - 4, 2, 1, c); g.set(x + 5, y - 6, c);
+      // segunda fase de la animación: la bandera ondea
+      if (flagPhase) { g.rect(x + 1, y - 6, 2, 2, c); g.rect(x + 3, y - 5, 2, 2, c); g.set(x + 5, y - 5, c); g.set(x + 1, y - 4, c); }
+      else { g.rect(x + 1, y - 6, 4, 2, c); g.rect(x + 1, y - 4, 2, 1, c); g.set(x + 5, y - 6, c); }
     };
     g.door = (cx, base, ww, hh, c, frame) => {
       for (let j = 0; j < hh; j++) for (let i = 0; i < ww; i++) {
@@ -571,15 +573,17 @@ const Art = (() => {
       g.flag(12, 6, own); g.flag(29, 2, own);
     },
   ];
-  function castle(fac, owner) {
-    return memo('c|' + fac + '|' + owner, () => {
+  function castle(fac, owner, ph) {
+    return memo('c|' + fac + '|' + owner + '|' + (ph || 0), () => {
+      flagPhase = ph || 0;
       const g = grid(40, 34);
       CASTLES[fac](g, Game.ownerColor(owner));
       return finish(g.px, g.w, g.h, { shade: false });
     });
   }
-  function mine(kind, owner) {
-    return memo('m|' + kind + '|' + owner, () => {
+  function mine(kind, owner, ph) {
+    return memo('m|' + kind + '|' + owner + '|' + (ph || 0), () => {
+      flagPhase = ph || 0;
       const g = grid(30, 22);
       const own = owner >= 0 ? Game.ownerColor(owner) : null;
       if (kind === 'wood') {
@@ -607,6 +611,33 @@ const Art = (() => {
     });
   }
 
+  /* ---------- Animación ligera ----------
+     Cada sprite tiene un segundo fotograma de "respiración": la parte de arriba baja un píxel
+     (en los voladores, todo el cuerpo). Las banderas ondean con una segunda fase. */
+  let animOn = true, flagPhase = 0;
+  const frameCache = new WeakMap();
+  function frameOf(cv, split) {
+    let m = frameCache.get(cv);
+    if (!m) { m = {}; frameCache.set(cv, m); }
+    if (m[split]) return m[split];
+    const r = rawMap.get(cv);
+    if (!r) return (m[split] = cv);
+    const { w, h } = r, px = r.px.slice();
+    const sp = Math.max(2, Math.min(h, Math.round(h * split)));
+    for (let y = sp - 1; y >= 1; y--) for (let x = 0; x < w; x++) px[y * w + x] = r.px[(y - 1) * w + x];
+    for (let x = 0; x < w; x++) px[x] = null;
+    return (m[split] = finish(px, w, h, r.opts));
+  }
+  /* Fotograma que toca ahora; seed desfasa cada elemento para que no se muevan todos a la vez */
+  function phase(seed, period) {
+    if (!animOn) return 0;
+    return (Math.floor(performance.now() / period) + ((seed * 7) >>> 0)) & 1;
+  }
+  function breath(cv, seed, split, period) {
+    return phase(seed, period || 650) ? frameOf(cv, split || 0.6) : cv;
+  }
+  function setAnim(v) { animOn = !!v; }
+
   /* Cursor del mapa: flecha dorada con un distintivo de la acción en la esquina (CSS cursor) */
   const curMemo = {};
   function cursor(badge, fallback) {
@@ -624,7 +655,7 @@ const Art = (() => {
   }
 
   return {
-    cursor,
+    cursor, breath, phase, setAnim, get animOn() { return animOn; },
     BASE, rgb, hash, vnoise, tcolor, paintTerrain, spr, fromEmoji, creature, heroMap, portrait, artifact,
     castle, mine, shadow, ring, glow, tint, hi, draw, url, img, text, textWidth, darker,
     crImg: (cid, s, cls) => img(creature(cid), s || 2, cls),

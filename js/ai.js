@@ -1,7 +1,9 @@
 'use strict';
 /* IA del mapa de aventura */
 const AI = {
-  BUILD_PRIO: ['dw2', 'fort', 'dw3', 'hall2', 'mage1', 'dw4', 'citadel', 'hall3', 'dw5', 'castle', 'special', 'mage2', 'market', 'mage3'],
+  BUILD_PRIO: ['dw2', 'fort', 'dw3', 'hall2', 'dw4', 'mage1', 'dw5', 'citadel', 'hall3', 'dw6', 'castle', 'special', 'mage2', 'market', 'mage3'],
+  /* Nivel de la IA: 0 fácil … 3 experto */
+  lvl() { return G.settings.difficulty || 0; },
 
   async turn(p) {
     const pid = p.idx;
@@ -13,6 +15,8 @@ const AI = {
     const heroes = Game.heroesOf(pid).slice().sort((a, b) => Game.heroStr(b) - Game.heroStr(a));
     for (const h of heroes) {
       if (G.over) return;
+      // un héroe en su castillo amenazado se guarece y espera al atacante tras las murallas
+      if (this.defend(h)) continue;
       let guard = 0;
       while (G.heroes.includes(h) && h.move > 0 && guard++ < 14 && !G.over) {
         const plan = this.plan(h);
@@ -33,22 +37,22 @@ const AI = {
       const b = D.BUILDINGS[bid];
       if (b.req.some(r => !c.built[r])) continue;
       if (Game.canBuild(c, bid).ok) { Game.build(c, bid); return; }
-      if (++tried >= 2) return;
+      if (++tried >= (this.lvl() >= 2 ? 3 : 2)) return;
     }
   },
   recruitIn(c, p) {
-    const h = Game.heroAt(c.x, c.y);
-    const target = h && h.owner === c.owner && !this.threatTo(c) ? h.army : c.garrison;
-    for (let t = 5; t >= 1; t--) {
+    const h = Game.heroAt(c.x, c.y), gar = Game.garArmy(c);
+    const target = h && h.owner === c.owner && !this.threatTo(c) ? h.army : gar;
+    for (let t = D.TIERS; t >= 1; t--) {
       if (!c.avail[t - 1]) continue;
-      const got = Game.recruit(c, t, c.avail[t - 1], t === 1 ? c.garrison : target);
-      if (!got && target !== c.garrison) Game.recruit(c, t, c.avail[t - 1], c.garrison);
+      const got = Game.recruit(c, t, c.avail[t - 1], t === 1 ? gar : target);
+      if (!got && target !== gar) Game.recruit(c, t, c.avail[t - 1], gar);
     }
   },
   hire(p) {
-    const n = Game.heroesOf(p.idx).length;
-    const want = Math.min(3, 1 + Math.floor(G.day / 9));
-    if (n >= want || p.res.gold < D.HERO_COST + 1500) return;
+    const n = Game.heroesOf(p.idx).length, L = this.lvl();
+    const want = Math.min(L >= 2 ? 4 : 3, 1 + Math.floor(G.day / (L >= 2 ? 6 : 9)));
+    if (n >= want || p.res.gold < D.HERO_COST + (L >= 2 ? 1000 : 1500)) return;
     for (const c of Game.castlesOf(p.idx)) {
       if (Game.canHire(c, p)) continue;
       const k = p.tavern[0] && p.tavern[0].fac === p.fac ? 0 : 1;
@@ -65,7 +69,28 @@ const AI = {
     }
     return t;
   },
+  /* Defensa: si un enemigo peligroso ronda el castillo y el héroe no puede vencerlo en campo abierto,
+     se guarece y defiende junto a la guarnición. Devuelve true si se queda quieto. */
+  defend(h) {
+    const fight = Game.aiLevel().fight;
+    if (h.garrison) {
+      // en la guarnición: sale cuando ya no hay peligro y la puerta está libre
+      const c = Game.obj(h.garrison), th = this.threatTo(c, 9);
+      if ((th && Game.heroStr(h) <= th * fight) || Game.heroAt(c.x, c.y)) { this.recruitIn(c, G.players[h.owner]); return true; }
+      Game.leaveGarrison(h);
+      return false;
+    }
+    const c = Game.objAt(h.x, h.y);
+    if (!c || c.type !== 'castle' || c.owner !== h.owner) return false;
+    const th = this.threatTo(c, 9);
+    if (!th || Game.heroStr(h) > th * fight) return false;
+    // sube a la guarnición (si ya hay otro héroe allí, defiende desde la puerta)
+    if (!Game.garrisonHero(c) && !Game.enterGarrison(h, c) && Game.seenByViewer(c.x, c.y)) UI.feed(`${h.name} se guarece en ${c.name}.`);
+    this.recruitIn(c, G.players[h.owner]);
+    return true;
+  },
   atCastle(h) {
+    if (h.garrison) return;
     const c = Game.objAt(h.x, h.y);
     if (!c || c.type !== 'castle' || c.owner !== h.owner) return;
     // con un enemigo cerca, la guarnición se queda a defender
@@ -85,11 +110,20 @@ const AI = {
       case 'res': return o.amt * D.RES_VALUE[o.res] * (o.res !== 'gold' && p.res[o.res] < 10 ? 1.5 : 1);
       case 'urn': return 900;
       case 'chest': return 1400;
+      case 'campfire': return 1000;
+      case 'wagon': return 800;
+      case 'remains': return 650;
+      case 'bank': {
+        if (o.looted) return 0;
+        const bs = Game.armyValue(o.army);
+        if (myStr < bs * Game.aiLevel().fight) return 0;
+        return o.gold + (o.art ? 1800 * D.ARTIFACTS[o.art].tier : 0);
+      }
       case 'art': return 1800 * D.ARTIFACTS[o.art].tier;
       case 'mine': return o.owner === pid ? 0 : { gold: 5000, wood: 1800, ore: 1800, crystal: 2600 }[o.kind] * (o.owner >= 0 ? 1.3 : 1);
       case 'monster': {
         const ms = Game.monsterStr(o);
-        if (myStr < ms * 1.5) return 0;
+        if (myStr < ms * Game.aiLevel().fight) return 0;
         let v = ms * 0.35;
         for (const q of G.objects) {
           if (q === o || q.type === 'monster' || q.type === 'castle') continue;
@@ -102,15 +136,17 @@ const AI = {
           if (Game.heroAt(o.x, o.y)) return 0;
           const th = this.threatTo(o, 10);
           if (th > Game.castleStr(o) && myStr > th * 0.7) return 8000;
-          const g = Game.armyValue(o.garrison);
+          const g = Game.armyValue(Game.garArmy(o));
           const canBuy = o.avail.some((n, i) => n > 0 && p.res.gold >= D.CR[D.FACTIONS[o.fac].creatures[i]].gold);
           return g * 0.6 + (canBuy ? 1200 : 0);
         }
-        const ds = Game.castleStr(o);
-        if (myStr < ds * 1.3) return 0;
+        const ds = Game.castleStr(o), L = Game.aiLevel();
+        if (myStr < ds * L.attack) return 0;
         // tregua inicial con los jugadores según la dificultad
-        if (o.owner >= 0 && G.day < [10, 6, 3][G.settings.difficulty]) return 0;
-        return 9000 + (o.owner >= 0 ? 6000 : 0);
+        if (o.owner >= 0 && G.day < L.truce) return 0;
+        // en difícil y experto, la IA va antes a por los castillos de los jugadores humanos
+        const human = o.owner >= 0 && G.players[o.owner].type === 'human' && this.lvl() >= 2;
+        return 9000 + (o.owner >= 0 ? 6000 : 0) + (human ? 3000 : 0);
       }
       case 'site': {
         const s = D.SITES[o.kind];
@@ -120,6 +156,8 @@ const AI = {
         if (o.kind === 'fountain') return (o.visited[h.id] !== G.day && h.mana < Game.maxMana(h) / 2 && h.spells.length) ? 400 : 0;
         if (o.kind === 'stable') return o.visited[h.id] === G.day ? 0 : 250;
         if (o.kind === 'tower') return o.visited['p' + pid] ? 0 : 300;
+        if (o.kind === 'windmill') return o.week === Math.floor((G.day - 1) / 7) ? 0 : 700;
+        if (o.kind === 'tree') return o.visited[h.id] ? 0 : 2600;
         return 0;
       }
       case 'dwelling': {
@@ -147,16 +185,22 @@ const AI = {
       let d = dj.dist[Game.idx(o.x, o.y)];
       if (o.type === 'monster' && !isFinite(d)) { const a = Game.monsterApproach(dj, o); d = a ? a.d : Infinity; }
       if (!isFinite(d)) continue;
-      consider(o.x, o.y, this.valueOf(o, h, myStr), d);
+      let v = this.valueOf(o, h, myStr);
+      // un tesoro vigilado solo interesa si puede con el guardián
+      if (v > 0 && o.type !== 'monster' && o.type !== 'castle') {
+        const gd = Game.guardOf(o);
+        if (gd) { const ms = Game.monsterStr(gd); v = myStr < ms * Game.aiLevel().fight ? 0 : v + ms * 0.3; }
+      }
+      consider(o.x, o.y, v, d);
     }
     for (const e of G.heroes) {
-      if (e.owner === h.owner) continue;
+      if (e.owner === h.owner || e.garrison) continue;
       const d = dj.dist[Game.idx(e.x, e.y)];
       if (!isFinite(d)) continue;
       let es = Game.heroStr(e);
       const c = Game.objAt(e.x, e.y);
       if (c && c.type === 'castle') es = Game.castleStr(c);
-      if (myStr > es * 1.35) consider(e.x, e.y, 4000 + es * 0.5, d);
+      if (myStr > es * Game.aiLevel().attack) consider(e.x, e.y, 4000 + es * 0.5 + (G.players[e.owner].type === 'human' && this.lvl() >= 2 ? 2000 : 0), d);
     }
     if (!best) {
       // explorar: casillas conocidas junto a zonas sin explorar

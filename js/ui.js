@@ -4,13 +4,14 @@ const UI = {
   sel: null,
   path: null,
   pathKey: null,
-  prefs: { grid: false, cbFast: false, cbConfirm: true },
+  prefs: { grid: false, cbFast: false, cbConfirm: true, anim: true },
   modalStack: [],
   inMenu: true,
 
   init() {
     try { Object.assign(this.prefs, JSON.parse(localStorage.getItem('ryh_prefs') || '{}')); } catch (e) { /* sin preferencias */ }
     if (R.ZOOMS.includes(this.prefs.zoom)) { R.PX = this.prefs.zoom; R.TS = R.AT * R.PX; }
+    Art.setAnim(this.prefs.anim !== false);
     const $ = id => document.getElementById(id);
     this.el = {
       app: $('app'), menu: $('menu'), res: $('resBar'), date: $('dateBar'), sel: $('selPanel'),
@@ -120,7 +121,7 @@ const UI = {
     }).join('');
     return `<div class="heroCard">
       <div class="hcTop"><div class="portrait" style="border-color:${Game.ownerColor(h.owner)}">${Art.ptImg(h, 3)}</div>
-        <div class="hcName"><div class="hName">${U.esc(h.name)}</div><div class="muted">${Game.heroClass(h)} · Nivel ${h.level}</div></div>
+        <div class="hcName"><div class="hName">${U.esc(h.name)}</div><div class="muted">${Game.heroClass(h)} · Nivel ${h.level}</div>${h.garrison ? `<div class="small" style="color:var(--gold2)">${Art.statImg('def', 1)} En la guarnición de ${U.esc(Game.obj(h.garrison).name)}</div>` : ''}</div>
         <button class="mini" data-act="hero" data-tip="Ficha del héroe">${Art.uiImg('art_pergamino', 2)}</button></div>
       <div class="stats4">${stats}</div>
       <div class="bar mana"><div style="width:${mm ? Math.min(100, h.mana / mm * 100) : 0}%"></div><span>Maná ${h.mana}/${mm}</span></div>
@@ -135,7 +136,7 @@ const UI = {
     if (h) this.el.sel.innerHTML = this.heroCard(h);
     else this.el.sel.innerHTML = '<div class="muted center">Selecciona un héroe o un castillo.</div>';
     const heroes = Game.heroesOf(p.idx);
-    this.el.heroList.innerHTML = heroes.map(x => `<div class="hRow ${h === x ? 'sel' : ''}" data-hero="${x.id}">${Art.ptImg(x, 1, "rowPt")}<span class="nm">${U.esc(x.name)} <small class="muted">Nv ${x.level}</small></span><span class="mv"><i style="width:${Math.min(100, x.move / Game.maxMove(x) * 100)}%"></i></span></div>`).join('') || '<div class="muted">Sin héroes</div>';
+    this.el.heroList.innerHTML = heroes.map(x => `<div class="hRow ${h === x ? 'sel' : ''}" data-hero="${x.id}">${Art.ptImg(x, 1, "rowPt")}<span class="nm">${U.esc(x.name)} <small class="muted">Nv ${x.level}</small>${x.garrison ? ` <span data-tip="En la guarnición de ${U.esc(Game.obj(x.garrison).name)}">${Art.statImg('def', 1)}</span>` : ''}</span><span class="mv"><i style="width:${Math.min(100, x.move / Game.maxMove(x) * 100)}%"></i></span></div>`).join('') || '<div class="muted">Sin héroes</div>';
     const cs = Game.castlesOf(p.idx);
     this.el.castleList.innerHTML = cs.map(c => {
       const av = c.avail.reduce((a, b) => a + b, 0);
@@ -286,7 +287,7 @@ const UI = {
   /* Acción de un clic izquierdo en (x, y): { kind, label, path?, h?, c? } */
   mapAction(x, y, part) {
     if (!G || !Game.inb(x, y) || !Game.explored(Game.viewer, x, y)) return null;
-    const me = Game.viewer, sel = this.selHero();
+    const me = Game.viewer, sel0 = this.selHero(), sel = sel0 && !sel0.garrison ? sel0 : null;
     const hh = Game.heroAt(x, y), o = Game.objAt(x, y);
     const castle = o && o.type === 'castle' && o.owner === me ? o : null;
     // castillo propio: el edificio abre el castillo si ya hay un héroe tuyo en la puerta
@@ -311,6 +312,7 @@ const UI = {
       if (hh) what = hh.name;
       else if (o && o.type === 'monster') what = D.CR[o.cid].name;
       else if (o && o.type === 'castle') what = o.name;
+      else if (o && Game.guardOf(o)) return { kind: 'attack', path, label: `Atacar: ${D.CR[Game.guardOf(o).cid].name} y después ${this.visitLabel(o).toLowerCase()}` };
       else { const gm = Game.guardMap().get(Game.idx(last.x, last.y)); if (gm) what = D.CR[gm.cid].name; }
       return { kind: 'attack', path, label: o && o.type === 'castle' ? `Asediar ${what}` : `Atacar${what ? ': ' + what : ''}` };
     }
@@ -327,9 +329,14 @@ const UI = {
       case 'mine': return `${o.owner === Game.viewer ? 'Visitar' : 'Conquistar'}: ${D.MINES[o.kind].name}`;
       case 'site': return `Visitar: ${D.SITES[o.kind].name}`;
       case 'dwelling': return 'Reclutar en el campamento';
+      case 'campfire': return 'Registrar la hoguera';
+      case 'wagon': return 'Registrar el carro';
+      case 'remains': return 'Registrar los restos';
+      case 'bank': return o.looted ? `Visitar: ${D.BANKS[o.kind].name}` : `Saquear: ${D.BANKS[o.kind].name}`;
       default: return 'Visitar';
     }
   },
+  DBL: 340,
   CURSOR: { move: 'cur_boot', meet: 'cur_swap', exchange: 'cur_swap', select: 'cur_crown', sheet: 'cur_info', castle: 'cur_tower', goCastle: 'cur_tower', visit: 'mk_hand', attack: 'cur_sword' },
   actionHtml(a, key) {
     const planned = this.path && this.pathKey === key;
@@ -341,15 +348,15 @@ const UI = {
     let how = '';
     switch (a.kind) {
       case 'sheet': how = 'Clic: ver su ficha'; break;
-      case 'select': how = 'Clic: seleccionarlo'; break;
+      case 'select': how = 'Clic: seleccionarlo · doble clic: su ficha'; break;
       case 'castle': how = 'Clic: abrir el castillo'; break;
-      case 'exchange': how = 'Clic: intercambiar tropas y artefactos'; break;
+      case 'exchange': how = 'Clic: intercambiar tropas y artefactos · doble clic: su ficha'; break;
       case 'blocked': break;
       default:
         if (planned) how = 'Clic: ¡en marcha!';
         else if (a.kind === 'goCastle' && a.path.length === 1 && a.path[0].day === 0) how = 'Clic: entrar';
         else how = 'Clic: ver la ruta · otro clic: ir';
-        if (!planned && a.kind === 'meet') how += ' · doble clic: seleccionarlo';
+        if (!planned && a.kind === 'meet') how += ' · doble clic: su ficha';
         if (!planned && a.kind === 'goCastle') how += ' · doble clic: abrir el castillo';
     }
     return s + (how ? `<div class="tipHow">${how}</div>` : '') + '</div>';
@@ -388,22 +395,33 @@ const UI = {
     const sel = this.selHero(), key = tx + ',' + ty, now = performance.now();
     const lc = this.lastClick;
     this.lastClick = { key, t: now, dbl: null };
-    // doble clic: el primer clic trazó la ruta; el segundo selecciona al héroe o abre el castillo
-    if (lc && lc.key === key && now - lc.t < 400 && lc.dbl) {
+    // doble clic sobre un héroe propio: su ficha; sobre un castillo propio: abrirlo (se deshace la ruta del primer clic)
+    if (lc && lc.key === key && now - lc.t < this.DBL && lc.dbl) {
       this.lastClick = null;
-      if (lc.dbl === 'swallow') return;
-      if (lc.sel && G.heroes.includes(lc.sel)) lc.sel.dest = lc.dest;
-      this.path = lc.path; this.pathKey = lc.pathKey;
-      if (lc.dbl === 'select' && a.h) this.select('hero', a.h.id);
-      else if (lc.dbl === 'castle' && a.c) { this.refresh(); this.openCastle(a.c); }
+      if (this.pendingEx) { clearTimeout(this.pendingEx); this.pendingEx = null; }
+      if (lc.path !== undefined) {
+        if (lc.sel && G.heroes.includes(lc.sel)) lc.sel.dest = lc.dest;
+        this.path = lc.path; this.pathKey = lc.pathKey;
+      }
+      const hh = Game.heroAt(tx, ty), c = Game.objAt(tx, ty);
+      if (lc.dbl === 'hero' && hh) { this.select('hero', hh.id); this.openHero(hh); }
+      else if (lc.dbl === 'castle' && c && c.type === 'castle') { this.refresh(); this.openCastle(c); }
       else this.refresh();
       return;
     }
     switch (a.kind) {
       case 'sheet': this.openHero(a.h); return;
       case 'castle': this.openCastle(a.c); return;
-      case 'select': this.select('hero', a.h.id); this.lastClick.dbl = 'swallow'; return;
-      case 'exchange': await this.exchange(sel, a.h); this.refresh(); return;
+      case 'select': this.select('hero', a.h.id); this.lastClick.dbl = 'hero'; return;
+      case 'exchange':
+        // se espera un instante por si es un doble clic (que abre su ficha)
+        this.lastClick.dbl = 'hero';
+        this.pendingEx = setTimeout(async () => {
+          this.pendingEx = null;
+          if (!this.canAct() || !G.heroes.includes(sel) || !G.heroes.includes(a.h)) return;
+          await this.exchange(sel, a.h); this.refresh();
+        }, this.DBL);
+        return;
       case 'blocked':
         this.path = null; this.pathKey = null; if (sel) sel.dest = null;
         this.feed('No hay camino hasta allí.'); this.refresh(); return;
@@ -414,7 +432,7 @@ const UI = {
     sel.dest = { x: tx, y: ty };
     // el castillo propio de al lado se abre con un solo clic, como el intercambio con un héroe vecino
     if (a.kind === 'goCastle' && a.path.length === 1 && a.path[0].day === 0) { this.doMove(); return; }
-    if (a.kind === 'meet' || a.kind === 'goCastle') Object.assign(this.lastClick, prev, { dbl: a.kind === 'meet' ? 'select' : 'castle' });
+    if (a.kind === 'meet' || a.kind === 'goCastle') Object.assign(this.lastClick, prev, { dbl: a.kind === 'meet' ? 'hero' : 'castle' });
     this.refresh();
   },
   async doMove() {
@@ -442,7 +460,7 @@ const UI = {
     const i = cur ? hs.indexOf(cur) : -1;
     for (let k = 1; k <= hs.length; k++) {
       const h = hs[(i + k) % hs.length];
-      if (h.move > 0 || k === hs.length) { this.select('hero', h.id); R.centerOn(h.x, h.y); return; }
+      if ((h.move > 0 && !h.garrison) || k === hs.length) { this.select('hero', h.id); R.centerOn(h.x, h.y); return; }
     }
   },
   async endTurn() {
@@ -456,7 +474,9 @@ const UI = {
     document.addEventListener('keydown', e => {
       if (this.inMenu || !G) return;
       if (this.modalOpen()) {
-        if (e.key === 'Escape') { const m = this.modalStack[this.modalStack.length - 1]; if (m.closable) m.close(); }
+        const m = this.modalStack[this.modalStack.length - 1];
+        if (e.key === 'Escape') { if (m.closable) m.close(); }
+        else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && m.nav && e.target.tagName !== 'INPUT') { e.preventDefault(); this.hideTip(); m.nav(e.key === 'ArrowLeft' ? -1 : 1); }
         return;
       }
       if (this.combatOpen()) return;
@@ -560,6 +580,7 @@ const UI = {
       switch (o.type) {
         case 'castle':
           s += `<div class="tipHead">${Art.img(Art.castle(o.fac, o.owner), 1)}<b>${U.esc(o.name)}</b></div>${D.FACTIONS[o.fac].name} · <span style="color:${Game.ownerColor(o.owner)}">${Game.ownerName(o.owner)}</span>`;
+          { const gh = Game.garrisonHero(o); if (gh) s += `<br>${Art.statImg('def', 1)} Guarnición: <b>${U.esc(gh.name)}</b> <span class="muted">(Nv ${gh.level})</span>`; }
           if (o.owner !== p.idx) s += `<br>${this.threatHtml(Game.castleStr(o))}`;
           break;
         case 'mine': {
@@ -578,14 +599,29 @@ const UI = {
         }
         case 'site': {
           const st = D.SITES[o.kind];
-          s += `<div class="tipHead">${Art.img(Art.spr('site_' + o.kind), 2)}<b>${st.name}</b></div>${st.desc}`;
+          s += `<div class="tipHead">${Art.img(Art.spr(st.spr || 'site_' + o.kind), 2)}<b>${st.name}</b></div>${st.desc}`;
           if (o.kind === 'shrine') s += `<br>Hechizo: ${Art.spellImg(o.spell, 1)} ${D.SPELLS[o.spell].name}`;
           const sh = this.selHero();
-          if (sh && st.stat && o.visited[sh.id]) s += '<br><i class="muted">Ya visitado por este héroe</i>';
+          if (sh && (st.stat || o.kind === 'tree' || o.kind === 'academy') && o.visited[sh.id]) s += '<br><i class="muted">Ya visitado por este héroe</i>';
+          if (o.kind === 'windmill' && o.week === Math.floor((G.day - 1) / 7)) s += '<br><i class="muted">Ya ha repartido esta semana</i>';
+          break;
+        }
+        case 'campfire': case 'wagon': case 'remains': {
+          const P = D.PICKUPS[o.type];
+          s += `<div class="tipHead">${Art.img(Art.spr(P.spr), 2)}<b>${P.name}</b></div>${P.desc}`;
+          break;
+        }
+        case 'bank': {
+          const B = D.BANKS[o.kind];
+          s += `<div class="tipHead">${Art.img(Art.spr(B.spr), 2)}<b>${B.name}</b></div>${B.desc}`;
+          if (o.looted) s += '<br><i class="muted">Saqueada: ya no queda nada</i>';
+          else s += `<br>Guardianes: ${o.army.filter(Boolean).map(a => `<span class="aChip">${Art.crImg(a.cid, 1)}${D.countWord(a.n).toLowerCase()}</span>`).join('')}<br>${this.threatHtml(Game.armyValue(o.army))}`;
           break;
         }
         case 'dwelling': s += `<div class="tipHead">${Art.img(Art.spr('tent'), 2)}<b>Campamento</b></div><br>Recluta: ${D.CR[o.cid].name}<br>Disponibles: ${o.avail} · ${D.CR[o.cid].gold}${Art.resIcon('gold')} c/u`; break;
       }
+      const gd = Game.guardOf(o);
+      if (gd) s += `<br><span style="color:#ff8a7a">${Art.uiImg('ui_warn', 1)} Vigilado por ${D.CR[gd.cid].name} · ${D.countWord(gd.n).toLowerCase()}</span>`;
       return s;
     }
     s = `${t.name}${G.road[i] ? ' · camino' : ''}`;
@@ -649,7 +685,7 @@ const UI = {
     return `<div class="slot ${isSel ? 'sel' : ''}" data-slot="${ri}:${i}" data-tip="${U.esc(D.creatureTip(s.cid, '<span class=muted>Clic: seleccionar/mover · Mayús+clic: dividir</span>'))}">${Art.crImg(s.cid, 2)}<span class="n">${s.n}</span></div>`;
   },
   armyRowsHtml(rows, state) {
-    return rows.map((r, ri) => `<div class="armyRow"><div class="rowLabel">${r.label}</div><div class="slots">${r.army.map((s, i) => this.slotHtml(s, ri, i, state.sel)).join('')}</div></div>`).join('');
+    return rows.map((r, ri) => `<div class="armyRow">${r.port || `<div class="rowLabel">${r.label}</div>`}<div class="slots">${r.army ? r.army.map((s, i) => this.slotHtml(s, ri, i, state.sel)).join('') : '<div class="slot empty off"></div>'.repeat(7)}</div></div>`).join('');
   },
   async armyClick(rows, state, ri, i, shift) {
     const A = rows[ri].army, s = A[i];
@@ -690,10 +726,25 @@ const UI = {
   },
 
   /* ---------- Castillo ---------- */
+  /* Botones anterior/siguiente de las fichas de castillo y de héroe */
+  navHtml(list, cur, what) {
+    if (list.length < 2) return '';
+    const i = list.indexOf(cur);
+    return `<span class="navBtns"><button class="mini nav prev" data-act="prev" data-tip="${what} anterior (←)">${Art.uiImg('ui_move', 2)}</button><span class="muted">${i + 1}/${list.length}</span><button class="mini nav" data-act="next" data-tip="${what} siguiente (→)">${Art.uiImg('ui_move', 2)}</button></span>`;
+  },
   openCastle(c) {
     return new Promise(resolve => {
-      const state = { sel: null, dest: 'hero' };
+      const state = { sel: null, dest: 'hero', port: null };
       const m = this.modal('', { cls: 'wide castleModal', onClose: () => resolve() });
+      m.nav = dir => {
+        const cs = Game.castlesOf(Game.viewer);
+        if (cs.length < 2) return;
+        const i = cs.indexOf(c);
+        c = cs[(i + dir + cs.length) % cs.length];
+        state.sel = null; state.dest = 'hero'; state.port = null;
+        R.centerOn(c.x, c.y);
+        render();
+      };
       const render = () => {
         const p = G.players[c.owner];
         const own = c.owner === Game.viewer && Game.cur().idx === c.owner;
@@ -741,11 +792,23 @@ const UI = {
           }
           guild += '</div>';
         }
-        const rows = [{ label: `${Art.img(Art.castle(c.fac, c.owner), 1)} Guarnición`, army: c.garrison, hero: false }];
-        if (vh) rows.push({ label: `${Art.ptImg(vh, 1)} ${U.esc(vh.name)}`, army: vh.army, hero: true });
+        // fila de arriba: la guarnición (con su héroe, si lo hay); fila de abajo: el héroe de visita en la puerta
+        const gh = Game.garrisonHero(c);
+        const portHtml = (k, h) => {
+          const other = k === 'g' ? 'v' : 'g';
+          const tip = k === 'g'
+            ? (h ? `<b>${U.esc(h.name)}</b> defiende el castillo desde la guarnición, tras las murallas.<br><span class=muted>Clic en su retrato y luego en el de la puerta para bajarlo (o intercambiarlo con el héroe de visita). Dos clics: su ficha.</span>`
+              : `<b>Guarnición</b><br>Sube aquí a un héroe para que defienda el castillo: sale del mapa, las tropas de la guarnición se unen a su ejército y la puerta queda libre para otro héroe.`)
+            : (h ? `<b>${U.esc(h.name)}</b> está de visita en la puerta.<br><span class=muted>Clic en su retrato y luego en el de la guarnición para subirlo. Dos clics: su ficha.</span>`
+              : `<b>Puerta del castillo</b><br>Aquí esperan los héroes de visita. Con la puerta libre puedes contratar un héroe en la taberna.`);
+          const cls = [h ? '' : 'empty', state.port === k ? 'sel' : '', state.port === other ? 'target' : ''].join(' ');
+          return `<div class="gPort ${cls}" data-act="port" data-port="${k}" data-tip="${U.esc(tip)}">${h ? Art.ptImg(h, 2) : k === 'g' ? Art.img(Art.castle(c.fac, c.owner), 1) : Art.uiImg('cur_tower', 2)}<span class="gpName"><small>${k === 'g' ? 'Guarnición' : 'Puerta'}</small>${h ? U.esc(h.name) : '<i>libre</i>'}</span></div>`;
+        };
+        const rows = [{ port: portHtml('g', gh), army: Game.garArmy(c), hero: !!gh }, { port: portHtml('v', vh), army: vh ? vh.army : null, hero: true }];
         m.box.innerHTML = `
           <div class="cHead" style="--fc:${F.color}">
             <div class="cTitle"><span class="facDot" style="background:${F.color}"></span><h2>${U.esc(c.name)}</h2><span class="muted">${F.name} · <span style="color:${Game.ownerColor(c.owner)}">${Game.ownerName(c.owner)}</span> · +${inc}${Art.resIcon('gold')}/día</span></div>
+            ${c.owner === Game.viewer ? this.navHtml(Game.castlesOf(Game.viewer), c, 'Castillo') : ''}
             <button class="close" data-act="close">${Art.uiImg('ui_close', 2)}</button>
           </div>
           <div class="cBody">
@@ -757,8 +820,8 @@ const UI = {
               ${tavern}${market}${guild}
             </div>
           </div>
-          <div class="cArmies">${this.armyRowsHtml(rows, state)}<div class="muted small">Clic en una tropa y luego en otra casilla para moverla o intercambiarla. Mayús+clic para dividir.</div></div>`;
-        if (own) this.bindArmy(m.box, rows, state, render);
+          <div class="cArmies">${this.armyRowsHtml(rows, state)}<div class="muted small">Clic en una tropa o en un retrato y luego en otro hueco para moverlo (el héroe sube a la guarnición o baja a la puerta) · Mayús+clic: dividir tropas</div></div>`;
+        if (own) this.bindArmy(m.box, rows, state, () => { state.port = null; render(); });
         m.box.querySelectorAll('input[type=range][data-t]').forEach(inp => {
           inp.oninput = () => {
             const t = +inp.dataset.t, cr = D.CR[F.creatures[t - 1]], n = +inp.value;
@@ -774,9 +837,11 @@ const UI = {
         const p = G.players[c.owner];
         const hero = Game.heroAt(c.x, c.y);
         const vh = hero && hero.owner === c.owner ? hero : null;
-        const target = () => (vh && state.dest === 'hero') ? vh.army : c.garrison;
+        const target = () => (vh && state.dest === 'hero') ? vh.army : Game.garArmy(c);
         switch (a.dataset.act) {
           case 'close': m.close(); return;
+          case 'prev': m.nav(-1); return;
+          case 'next': m.nav(1); return;
           case 'build':
             if (Game.build(c, a.dataset.b)) this.feed(`Construido: ${D.bName(a.dataset.b, c.fac)}`);
             break;
@@ -788,9 +853,29 @@ const UI = {
             break;
           }
           case 'recruitAll':
-            for (let t = 5; t >= 1; t--) if (c.built['dw' + t]) Game.recruit(c, t, c.avail[t - 1], target());
+            for (let t = D.TIERS; t >= 1; t--) if (c.built['dw' + t]) Game.recruit(c, t, c.avail[t - 1], target());
             break;
           case 'dest': state.dest = a.dataset.d; break;
+          case 'port': {
+            // retrato de la guarnición (g) o de la puerta (v): primer clic elige, segundo clic en el otro hueco mueve
+            const k = a.dataset.port, gh = Game.garrisonHero(c), hk = k === 'g' ? gh : vh;
+            state.sel = null;
+            if (c.owner !== Game.viewer || Game.cur().idx !== c.owner) break;
+            if (!state.port) { if (hk) state.port = k; break; }
+            if (state.port === k) { state.port = null; if (hk) { this.openHero(hk).then(render); return; } break; }
+            const mover = state.port === 'g' ? gh : vh;
+            state.port = null;
+            if (!mover) break;
+            const why = k === 'v' ? Game.leaveGarrison(mover) : Game.enterGarrison(mover, c);
+            if (why) { this.msg('Guarnición', U.esc(why)); break; }
+            if (hk) this.feed(`${mover.name} y ${hk.name} se intercambian en ${c.name}.`);
+            else this.feed(k === 'g' ? `${mover.name} sube a la guarnición de ${c.name}.` : `${mover.name} baja a la puerta de ${c.name}.`);
+            // el héroe que queda en la puerta pasa a ser el seleccionado
+            const out = Game.heroAt(c.x, c.y);
+            this.sel = out ? { type: 'hero', id: out.id } : null;
+            this.path = null; this.pathKey = null; R.dirty = true; this.renderSide();
+            break;
+          }
           case 'hire': {
             const h = Game.hire(c, +a.dataset.k);
             if (h) { this.feed(`${h.name} se une a tu causa.`); this.sel = { type: 'hero', id: h.id }; this.path = null; }
@@ -810,6 +895,15 @@ const UI = {
     return new Promise(resolve => {
       const state = { sel: null };
       const m = this.modal('', { cls: 'heroModal', onClose: () => resolve() });
+      if (h.owner === Game.viewer) m.nav = dir => {
+        const hs = Game.heroesOf(Game.viewer);
+        if (hs.length < 2) return;
+        const i = hs.indexOf(h);
+        h = hs[(i + dir + hs.length) % hs.length];
+        state.sel = null;
+        this.select('hero', h.id); R.centerOn(h.x, h.y);
+        render();
+      };
       const render = () => {
         const b = Game.bonus(h);
         const next = D.xpForLevel(h.level + 1), prev = D.xpForLevel(h.level);
@@ -835,6 +929,7 @@ const UI = {
             <div><h2>${U.esc(h.name)}</h2><div class="muted">${Game.heroClass(h)} · ${D.FACTIONS[h.fac].name}</div>
             <div>Nivel <b>${h.level}</b> · Experiencia ${U.fmt(h.xp)} / ${U.fmt(next)}</div>
             <div class="bar xp"><div style="width:${Math.min(100, (h.xp - prev) / Math.max(1, next - prev) * 100)}%"></div></div></div>
+            ${h.owner === Game.viewer ? this.navHtml(Game.heroesOf(Game.viewer), h, 'Héroe') : ''}
             <button class="close" data-act="close">${Art.uiImg('ui_close', 2)}</button></div>
           <div class="stats4big">${['att', 'def', 'int', 'pow'].map(statBox).join('')}</div>
           <div class="hInfo">${Art.uiImg('art_orbe', 1)} Maná ${h.mana}/${Game.maxMana(h)} · ${Art.uiImg('art_botas', 1)} Movimiento ${h.move}/${Game.maxMove(h)}${extra.length ? ' · ' + extra.join(' · ') : ''}</div>
@@ -849,6 +944,7 @@ const UI = {
         const a = e.target.closest('[data-act]');
         if (!a || a.disabled) return;
         if (a.dataset.act === 'close') { m.close(); return; }
+        if (a.dataset.act === 'prev' || a.dataset.act === 'next') { m.nav(a.dataset.act === 'prev' ? -1 : 1); return; }
         if (a.dataset.act === 'dismissStack' && state.sel) {
           h.army[state.sel.i] = null; state.sel = null; render();
         }
@@ -1021,6 +1117,7 @@ const UI = {
     } catch (e) { return this.msg('Error', 'La partida guardada está dañada.'); }
     while (this.modalStack.length) this.modalStack[0].close();
     Game.rebuildIndex();
+    Game.migrate();
     Game.busy = 0; Game.aiTurn = false;
     this.showGame();
     R.prerender();
@@ -1055,10 +1152,18 @@ const UI = {
           <select id="pt${i}"><option value="human">Humano</option><option value="ai">IA</option><option value="none">—</option></select>
           <select id="pf${i}">${facOpts}</select></div>`).join('')}
         <h3>Mapa</h3>
-        <div class="pRow"><label>Tamaño</label><select id="mSize"><option value="36">Pequeño (36×36)</option><option value="48" selected>Mediano (48×48)</option><option value="64">Grande (64×64)</option></select>
-          <label>Dificultad</label><select id="mDiff"><option value="0">Fácil</option><option value="1" selected>Normal</option><option value="2">Difícil</option></select></div>
-        <div class="pRow"><label>Semilla</label><input id="mSeed" placeholder="aleatoria" size="10">
-          <label><input type="checkbox" id="mFast" ${this.prefs.cbFast ? 'checked' : ''}> Animaciones de combate rápidas</label></div>
+        <div class="pRow"><label>Tamaño</label><select id="mSize">${[[36, 'Pequeño'], [48, 'Mediano'], [64, 'Grande'], [96, 'Enorme'], [128, 'Gigante']].map(([n, t]) => `<option value="${n}" ${n === (this.prefs.mSize || 48) ? 'selected' : ''}>${t} (${n}×${n})</option>`).join('')}</select>
+          <label>Dificultad</label><select id="mDiff">${D.DIFFICULTY.map((t, i) => `<option value="${i}" ${i === (this.prefs.mDiff ?? 1) ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div class="genBox">
+          <div class="genOpts">
+            ${Object.entries(MapGen.OPTS).map(([k, o]) => `<label>${o.name}<select data-gen="${k}">${o.labels.map((t, i) => `<option value="${i}" ${i === this.genOpts()[k] ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}
+            <label>Semilla<input id="mSeed" placeholder="aleatoria" size="10"></label>
+            <button id="mReroll" class="mini" data-tip="Genera otro mapa con las mismas opciones">${Art.uiImg('ui_end', 1)} Otro mapa</button>
+          </div>
+          <div class="genPrev"><canvas id="mPrev"></canvas><div class="muted small" id="mPrevInfo"></div></div>
+        </div>
+        <div class="pRow"><label><input type="checkbox" id="mFast" ${this.prefs.cbFast ? 'checked' : ''}> Animaciones de combate rápidas</label>
+          <label><input type="checkbox" id="mAnim" ${this.prefs.anim !== false ? 'checked' : ''}> Animaciones del mapa</label></div>
         <div class="pRow"><label><input type="checkbox" id="mConfirm" ${this.prefs.cbConfirm ? 'checked' : ''}> Confirmar ataques en combate con un segundo clic</label></div>
       </div>
       <div class="btnRow"><button class="primary big" id="mStart">${Art.uiImg('stat_att', 2)} Nueva partida</button></div>
@@ -1071,8 +1176,10 @@ const UI = {
           <li><b>Héroes:</b> clic en un destino para ver la ruta (verde = hoy, rojo = días siguientes) y otro clic (o Espacio) para ir; clic derecho o Esc la borra. El cursor y la información emergente te dicen qué pasará: mover, atacar, recoger, entrar...</li>
           <li><b>Reunir héroes:</b> clic sobre otro de tus héroes para ir a su encuentro e intercambiar tropas y artefactos. Para seleccionarlo, doble clic sobre él, clic en la lista de héroes o la tecla N.</li>
           <li><b>Castillos:</b> clic en el edificio para llevar allí al héroe (entra al llegar) o, si no hay héroe seleccionado, para abrirlo; doble clic lo abre directamente, igual que la lista de castillos o la tecla C.</li>
-          <li><b>Castillos:</b> construye un edificio al día, recluta criaturas, contrata héroes en la taberna y aprende hechizos en el gremio de magos.</li>
-          <li><b>Mapa:</b> recoge recursos, conquista minas (producen cada día), busca artefactos, cofres y lugares que mejoran a tus héroes. Los monstruos vigilan las casillas de alrededor.</li>
+          <li><b>Castillos:</b> construye un edificio al día, recluta criaturas de seis niveles, contrata héroes en la taberna y aprende hechizos en el gremio de magos. Las flechas ◀ ▶ de la ficha (o las teclas ← →) pasan al castillo o héroe siguiente.</li>
+          <li><b>Guarnición:</b> en la ficha del castillo, clic en el retrato del héroe de visita y luego en el hueco de la guarnición para subirlo: defiende el castillo tras las murallas, las tropas de la guarnición se unen a su ejército y la puerta queda libre para otro héroe o para contratar uno. Para sacarlo, lo mismo al revés.</li>
+          <li><b>Mapa:</b> recoge recursos, conquista minas (producen cada día), busca artefactos, cofres, hogueras, carros, molinos, criptas y lugares que mejoran a tus héroes. Los monstruos vigilan las casillas de alrededor: para coger un tesoro vigilado hay que vencer antes a su guardián.</li>
+          <li><b>Generador de mapas:</b> elige tamaño (hasta 128×128), agua, bosques, tesoros, monstruos y castillos neutrales; la vista previa muestra el mapa que se jugará. «Otro mapa» cambia la semilla.</li>
           <li><b>Atributos:</b> ${Art.statImg('att', 1)} Fuerza suma ataque a tus criaturas, ${Art.statImg('def', 1)} Defensa suma defensa, ${Art.statImg('int', 1)} Inteligencia da maná y ${Art.statImg('pow', 1)} Potencia hace más fuertes tus hechizos.</li>
           <li><b>Combate:</b> cada tropa actúa según su velocidad. Mueve, ataca (elige el lado del ataque con la posición del ratón), dispara, espera o defiéndete. Tu héroe puede lanzar un hechizo por ronda.</li>
           <li><b>Información en combate:</b> pasa el ratón sobre una tropa para ver su vida, velocidad y atributos; clic derecho la deja fija. Al apuntar a un enemigo verás el daño estimado; con la confirmación activada, el primer clic marca el objetivo y el segundo ataca.</li>
@@ -1085,34 +1192,81 @@ const UI = {
     const $ = id => document.getElementById(id);
     if (canResume) $('mResume').onclick = () => { this.showGame(); this.refresh(); };
     $('mFast').onchange = e => { this.prefs.cbFast = e.target.checked; this.savePrefs(); };
+    $('mAnim').onchange = e => { this.prefs.anim = e.target.checked; Art.setAnim(this.prefs.anim); this.savePrefs(); };
+    // ---- generador: la vista previa usa la misma semilla y las mismas facciones que la partida
+    let rollSeed = (Math.random() * 1e9) >>> 0, pvTimer = null;
+    const readPlayers = () => {
+      const ps = [];
+      for (let i = 0; i < 4; i++) { const t = $('pt' + i).value; if (t !== 'none') ps.push({ type: t, fac: +$('pf' + i).value }); }
+      return ps;
+    };
+    const curSeed = () => {
+      const txt = $('mSeed').value.trim();
+      if (!txt) return rollSeed;
+      let sd = 0;
+      for (const ch of txt) sd = (sd * 31 + ch.charCodeAt(0)) >>> 0;
+      return sd || 1;
+    };
+    // las facciones aleatorias salen de la semilla para que la vista previa coincida con la partida
+    const resolve = (ps, seed) => {
+      const rr = U.seeded((seed ^ 0x5bd1e995) >>> 0);
+      const used = new Set(ps.filter(p => p.fac >= 0).map(p => p.fac));
+      for (const p of ps) if (p.fac < 0) {
+        const free = D.FACTIONS.map((_, i) => i).filter(i => !used.has(i));
+        p.fac = free.length ? U.pick(free, rr) : U.ri(0, 5, rr);
+        used.add(p.fac);
+      }
+      return ps;
+    };
+    const setupNow = () => {
+      const seed = curSeed();
+      return { players: resolve(readPlayers(), seed), size: +$('mSize').value, difficulty: +$('mDiff').value, seed, gen: this.genOpts() };
+    };
+    const preview = () => {
+      clearTimeout(pvTimer);
+      pvTimer = setTimeout(() => {
+        const st = setupNow();
+        if (st.players.length < 2) { $('mPrevInfo').textContent = 'Elige al menos dos jugadores.'; return; }
+        const t0 = performance.now();
+        const g = MapGen.generate(st);
+        MapGen.preview(g, $('mPrev'), Math.max(1, Math.floor(192 / g.w)));
+        const n = t => g.objects.filter(o => o.type === t).length;
+        $('mPrevInfo').innerHTML = `${g.w}×${g.h} · ${n('castle')} castillos · ${n('mine')} minas · ${n('monster')} monstruos<br>${st.players.map((p, i) => `<span class="pdot" style="background:${D.PLAYER_COLORS[i].c}"></span>${D.FACTIONS[p.fac].name}`).join(' ')}<br><small>semilla ${st.seed} · ${Math.round(performance.now() - t0)} ms</small>`;
+      }, 120);
+    };
+    this.el.menu.querySelectorAll('[data-gen]').forEach(sel => sel.onchange = () => {
+      this.prefs.gen = Object.assign(this.genOpts(), { [sel.dataset.gen]: +sel.value }); this.savePrefs(); preview();
+    });
+    $('mSize').onchange = () => { this.prefs.mSize = +$('mSize').value; this.savePrefs(); preview(); };
+    $('mDiff').onchange = () => { this.prefs.mDiff = +$('mDiff').value; this.savePrefs(); };
+    $('mSeed').oninput = preview;
+    $('mReroll').onclick = () => { $('mSeed').value = ''; rollSeed = (Math.random() * 1e9) >>> 0; preview(); };
+    for (let i = 0; i < 4; i++) { $('pt' + i).onchange = preview; $('pf' + i).onchange = preview; }
+    preview();
     $('mConfirm').onchange = e => { this.prefs.cbConfirm = e.target.checked; this.savePrefs(); };
     $('mLoadM').onclick = () => this.load('manual');
     $('mLoadA').onclick = () => this.load('auto');
     $('mStart').onclick = () => {
-      const players = [];
-      for (let i = 0; i < 4; i++) {
-        const t = $('pt' + i).value;
-        if (t === 'none') continue;
-        let f = +$('pf' + i).value;
-        players.push({ type: t, fac: f });
-      }
-      if (players.length < 2) return this.msg('Jugadores', 'Necesitas al menos dos jugadores.');
-      if (!players.some(p => p.type === 'human')) return this.msg('Jugadores', 'Necesitas al menos un jugador humano.');
-      const used = new Set(players.filter(p => p.fac >= 0).map(p => p.fac));
-      for (const p of players) if (p.fac < 0) {
-        const free = D.FACTIONS.map((_, i) => i).filter(i => !used.has(i));
-        p.fac = free.length ? U.pick(free) : U.ri(0, 5);
-        used.add(p.fac);
-      }
-      const seedTxt = $('mSeed').value.trim();
-      let seed = 0;
-      for (const ch of seedTxt) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
-      this.startGame({ players, size: +$('mSize').value, difficulty: +$('mDiff').value, seed });
+      const st = setupNow();
+      if (st.players.length < 2) return this.msg('Jugadores', 'Necesitas al menos dos jugadores.');
+      if (!st.players.some(p => p.type === 'human')) return this.msg('Jugadores', 'Necesitas al menos un jugador humano.');
+      this.startGame(st);
     };
+  },
+  genOpts() {
+    const d = MapGen.defaults(), g = this.prefs.gen || {};
+    for (const k in d) if (g[k] >= 0 && g[k] <= 2) d[k] = g[k];
+    return d;
   },
   async startGame(setup) {
     while (this.modalStack.length) this.modalStack[0].close();
     Game.busy = 0; Game.aiTurn = false;
+    // los mapas grandes tardan unos segundos: se avisa antes de bloquear la página
+    const btn = document.getElementById('mStart');
+    if (btn && setup.size >= 96) {
+      btn.disabled = true; btn.textContent = 'Generando el mapa…';
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
     Game.newGame(setup);
     this.showGame();
     R.prerender();

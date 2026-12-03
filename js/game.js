@@ -13,7 +13,7 @@ const Game = {
   inb(x, y) { return x >= 0 && y >= 0 && x < G.w && y < G.h; },
   rebuildIndex() { this.objMap = new Map(); for (const o of G.objects) this.objMap.set(this.idx(o.x, o.y), o); },
   objAt(x, y) { return this.objMap.get(this.idx(x, y)); },
-  heroAt(x, y) { return G.heroes.find(h => h.x === x && h.y === y); },
+  heroAt(x, y) { return G.heroes.find(h => !h.garrison && h.x === x && h.y === y); },
   obj(id) { return G.objects.find(o => o.id === id); },
   hero(id) { return G.heroes.find(h => h.id === id); },
   castles() { return G.objects.filter(o => o.type === 'castle'); },
@@ -115,6 +115,37 @@ const Game = {
     army[i] = { cid, n };
     return true;
   },
+  /* ---------- Héroe en la guarnición ----------
+     Como en los clásicos del género: el héroe sube a la fila de la guarnición, sale del mapa (la puerta
+     queda libre para otro héroe o para contratar uno) y su ejército pasa a ser la guarnición del castillo. */
+  garrisonHero(c) { return G.heroes.find(h => h.garrison === c.id) || null; },
+  garArmy(c) { const gh = this.garrisonHero(c); return gh ? gh.army : c.garrison; },
+  /* Sube a la guarnición al héroe que está de visita; si ya hay uno, se intercambian. Devuelve el motivo si no se puede */
+  enterGarrison(h, c) {
+    if (h.garrison === c.id) return null;
+    if (h.garrison || c.owner !== h.owner || h.x !== c.x || h.y !== c.y) return 'El héroe tiene que estar de visita en el castillo.';
+    const gh = this.garrisonHero(c);
+    if (gh) { gh.garrison = null; gh.x = c.x; gh.y = c.y; }
+    else {
+      // las tropas que ya guardaban el castillo se unen al ejército del héroe
+      const army = h.army.map(s => s && { cid: s.cid, n: s.n });
+      for (const s of c.garrison) if (s && !this.armyAdd(army, s.cid, s.n)) return `Las tropas de la guarnición no caben en el ejército de ${h.name} (máximo 7 tipos de criatura): junta o deja libre algún hueco antes.`;
+      for (let i = 0; i < 7; i++) h.army[i] = army[i] || null;
+      c.garrison = new Array(7).fill(null);
+    }
+    h.garrison = c.id; h.dest = null;
+    return null;
+  },
+  /* Baja al héroe de la guarnición a la puerta; si hay otro héroe de visita, se intercambian */
+  leaveGarrison(h) {
+    if (!h.garrison) return null;
+    const c = this.obj(h.garrison);
+    const v = this.heroAt(c.x, c.y);
+    if (v && v.owner !== h.owner) return 'Hay un enemigo en la puerta.';
+    h.garrison = null; h.x = c.x; h.y = c.y;
+    if (v) { v.garrison = c.id; v.dest = null; }
+    return null;
+  },
   armyCount(army) { return army.filter(Boolean).length; },
   armyValue(army) { return army.reduce((t, s) => t + (s ? s.n * D.unitValue(s.cid) : 0), 0); },
   heroStr(h) {
@@ -122,7 +153,8 @@ const Game = {
     return this.armyValue(h.army) * (1 + 0.05 * (this.stat(h, 'att') + this.stat(h, 'def')) + mag);
   },
   castleStr(c) {
-    let v = this.armyValue(c.garrison) * (c.built.fort ? 1.3 : 1);
+    const gh = this.garrisonHero(c);
+    let v = (gh ? this.heroStr(gh) : this.armyValue(c.garrison)) * (c.built.fort ? 1.3 : 1);
     const h = this.heroAt(c.x, c.y);
     if (h && h.owner === c.owner) v += this.heroStr(h) * (c.built.fort ? 1.15 : 1);
     return v;
@@ -165,12 +197,22 @@ const Game = {
     }
     return m;
   },
+  /* Monstruo que vigila un objeto (está en una casilla vecina): hay que vencerlo antes de cogerlo */
+  guardOf(o) {
+    if (!o || o.type === 'monster' || o.type === 'castle') return null;
+    let best = null;
+    for (const m of G.objects) {
+      if (m.type !== 'monster' || U.cheb(m.x, m.y, o.x, o.y) !== 1) continue;
+      if (!best || this.monsterStr(m) > this.monsterStr(best)) best = m;
+    }
+    return best;
+  },
   dijkstra(h) {
     const W = G.w, N = G.w * G.h;
     const dist = new Float64Array(N).fill(Infinity);
     const prev = new Int32Array(N).fill(-1);
     const guard = this.guardMap();
-    const heroIdx = new Set(G.heroes.filter(o => o !== h).map(o => this.idx(o.x, o.y)));
+    const heroIdx = new Set(G.heroes.filter(o => o !== h && !o.garrison).map(o => this.idx(o.x, o.y)));
     const s = this.idx(h.x, h.y);
     dist[s] = 0;
     const heap = new Heap(); heap.push(s, 0);
@@ -227,14 +269,14 @@ const Game = {
     const max = this.maxMove(h);
     for (const k of tiles) {
       const x = k % G.w, y = (k / G.w) | 0;
-      const ob = this.objMap.get(k), hh = G.heroes.find(e => e !== h && e.x === x && e.y === y);
+      const ob = this.objMap.get(k), hh = G.heroes.find(e => e !== h && !e.garrison && e.x === x && e.y === y);
       const interact = !!(ob || hh);
       const diag = x !== px && y !== py;
       const cost = (interact && !(ob && ob.type === 'castle')) ? 0 : Math.round(this.tileCost(x, y) * (diag ? 1.414 : 1));
       if (rem < cost || (cost === 0 && rem <= 0)) { day++; rem = max; }
       rem -= cost;
       const combat = (ob && ob.type === 'monster') || (hh && hh.owner !== h.owner) ||
-        (ob && ob.type === 'castle' && ob.owner !== h.owner) || (!interact && dj.guard.has(k));
+        (ob && ob.type === 'castle' && ob.owner !== h.owner) || (!interact && dj.guard.has(k)) || (!hh && !!this.guardOf(ob));
       steps.push({ x, y, cost, day, interact, combat });
       px = x; py = y;
     }
@@ -255,6 +297,13 @@ const Game = {
           if (o && o.type === 'castle' && !other) { if (h.move < st.cost) break; }
           else if (h.move <= 0) break;
           progress = true; completed = true;
+          // los monstruos que vigilan el objeto atacan primero
+          let gm, n = 0;
+          while (!other && (gm = this.guardOf(o)) && n++ < 3) {
+            await this.fightMonster(h, gm);
+            if (G.over || !G.heroes.includes(h) || G.objects.includes(gm)) break;
+          }
+          if (G.over || !G.heroes.includes(h) || (gm && G.objects.includes(gm))) break;
           await this.interact(h, o, other, st);
           break;
         }
@@ -349,6 +398,41 @@ const Game = {
         return;
       }
       case 'site': return this.visitSite(h, o);
+      case 'bank': return this.visitBank(h, o);
+      case 'campfire': {
+        const gold = U.ri(4, 6) * 100, res = U.pick(['wood', 'ore', 'crystal']), amt = res === 'crystal' ? U.ri(2, 4) : U.ri(4, 6);
+        p.res.gold += gold; p.res[res] += amt;
+        this.removeObj(o);
+        R.float(o.x, o.y, `+${gold}`, null, Art.trim(Art.spr('ri_gold')));
+        R.float(o.x, o.y + 0.45, `+${amt}`, null, Art.trim(Art.spr('ri_' + res)));
+        if (human) UI.feed(`Hoguera abandonada: ${gold} de oro y ${amt} de ${D.RES_NAME[res].toLowerCase()}`);
+        return;
+      }
+      case 'wagon': case 'remains': {
+        this.removeObj(o);
+        const roll = Math.random(), P = D.PICKUPS[o.type];
+        if (roll < (o.type === 'wagon' ? 0.4 : 0.5)) {
+          const art = U.pick(D.ART_BY_TIER[roll < 0.08 ? 2 : 1]);
+          h.arts.push(art);
+          if (human || this.seenByViewer(o.x, o.y)) UI.feed(`${h.name} encuentra: ${D.ARTIFACTS[art].name}`);
+          return this.note(h, P.name, `<div class="bigIcon">${Art.artImg(art, 5)}</div>Entre los restos hay un artefacto.<br>${D.artTip(art)}`);
+        }
+        if (o.type === 'wagon' && roll < 0.85) {
+          const res = U.pick(['wood', 'ore', 'crystal']), amt = res === 'crystal' ? U.ri(2, 4) : U.ri(3, 6);
+          p.res[res] += amt;
+          R.float(o.x, o.y, `+${amt}`, null, Art.trim(Art.spr('ri_' + res)));
+          if (human) UI.feed(`Carro abandonado: ${amt} de ${D.RES_NAME[res].toLowerCase()}`);
+          return;
+        }
+        if (o.type === 'remains') {
+          const gold = U.ri(3, 5) * 100;
+          p.res.gold += gold;
+          R.float(o.x, o.y, `+${gold}`, null, Art.trim(Art.spr('ri_gold')));
+          if (human) UI.feed(`Restos de un aventurero: ${gold} de oro`);
+          return;
+        }
+        return this.note(h, P.name, 'Alguien llegó antes: el carro está vacío.');
+      }
       case 'dwelling': {
         if (human) await UI.dwelling(h, o);
         else {
@@ -390,6 +474,22 @@ const Game = {
         o.visited[h.id] = 1;
         if (human) await UI.msg(s.name, `<div class="bigIcon">${Art.img(Art.spr('site_academy'), 5)}</div>Los viejos maestros te enseñan sus secretos: <b>+1000 de experiencia</b>.`);
         return this.gainXp(h, 1000);
+      case 'windmill': {
+        const week = Math.floor((G.day - 1) / 7);
+        if (o.week === week) return this.note(h, s.name, 'El molinero ya ha repartido la cosecha de esta semana. Vuelve la semana que viene.');
+        o.week = week;
+        const res = U.pick(['wood', 'ore', 'crystal', 'gold']);
+        const amt = res === 'gold' ? U.ri(5, 10) * 100 : res === 'crystal' ? U.ri(2, 4) : U.ri(4, 7);
+        G.players[h.owner].res[res] += amt;
+        R.float(o.x, o.y, `+${amt}`, null, Art.trim(Art.spr('ri_' + res)));
+        return this.note(h, s.name, `<div class="bigIcon">${Art.img(Art.spr('obj_windmill'), 4)}</div>El molinero te entrega <b>${amt} de ${D.RES_NAME[res].toLowerCase()}</b>.`);
+      }
+      case 'tree': {
+        if (o.visited[h.id]) return this.note(h, s.name, 'El árbol ya te ha enseñado todo lo que sabe.');
+        o.visited[h.id] = 1;
+        if (human) await UI.msg(s.name, `<div class="bigIcon">${Art.img(Art.spr('obj_tree'), 4)}</div>Las hojas doradas susurran saberes antiguos: <b>${U.esc(h.name)} sube de nivel</b>.`);
+        return this.gainXp(h, D.xpForLevel(h.level + 1) - h.xp);
+      }
       case 'shrine': {
         const sp = D.SPELLS[o.spell];
         if (h.spells.includes(o.spell)) return this.note(h, s.name, `Ya conoces el hechizo ${Art.spellImg(o.spell, 2)} ${sp.name}.`);
@@ -397,6 +497,25 @@ const Game = {
         return this.note(h, s.name, `<div class="bigIcon">${Art.img(Art.spr('site_shrine'), 5)}</div>${U.esc(h.name)} aprende <b>${sp.name}</b>.<br><span class="muted">${D.spellDesc(o.spell, this.stat(h, 'pow'))}</span>`);
       }
     }
+  },
+  /* Lugares custodiados (cripta): se lucha contra sus guardianes y se cobra el botín */
+  async visitBank(h, o) {
+    const B = D.BANKS[o.kind], human = this.isHuman(h.owner), p = G.players[h.owner];
+    if (o.looted) return this.note(h, B.name, 'Ya la saquearon: no queda nada de valor.');
+    if (human) {
+      const army = o.army.filter(Boolean).map(s => `${Art.crImg(s.cid, 1)} ${D.countWord(s.n).toLowerCase()} · ${D.CR[s.cid].name}`).join('<br>');
+      const r = await UI.msg(B.name, `<div class="bigIcon">${Art.img(Art.spr(B.spr), 4)}</div>${B.desc}<br><br><b>Guardianes</b><br>${army}<br>${UI.threatHtml(this.armyValue(o.army))}`, [`${Art.uiImg('stat_att', 2)} Entrar y luchar`, 'Marcharse']);
+      if (r !== 0) return;
+    }
+    const res = await this.battle(h, { hero: null, army: o.army, owner: -1 });
+    if (!res.attackerWon || !G.heroes.includes(h)) return;
+    o.looted = true;
+    p.res.gold += o.gold;
+    R.float(o.x, o.y, `+${o.gold}`, null, Art.trim(Art.spr('ri_gold')));
+    let got = `<b>${o.gold} de oro</b>`;
+    if (o.art) { h.arts.push(o.art); got += ` y <b>${D.ARTIFACTS[o.art].name}</b>`; }
+    if (human || this.seenByViewer(o.x, o.y)) UI.feed(`${h.name} saquea ${B.name.toLowerCase()}: ${o.gold} de oro${o.art ? ' y ' + D.ARTIFACTS[o.art].name : ''}`);
+    if (human) await UI.msg(B.name, `<div class="bigIcon">${o.art ? Art.artImg(o.art, 5) : Art.img(Art.spr(B.spr), 4)}</div>Entre el polvo encuentras ${got}.`);
   },
   async enterCastle(h, c, st) {
     const p = G.players[h.owner];
@@ -413,7 +532,11 @@ const Game = {
       } else AI.atCastle(h);
       return;
     }
-    if (this.armyCount(c.garrison) > 0) {
+    const gh = this.garrisonHero(c);
+    if (gh) {
+      const res = await this.battle(h, { hero: gh, army: gh.army, owner: c.owner, castle: c });
+      if (!res.attackerWon) return;
+    } else if (this.armyCount(c.garrison) > 0) {
       const res = await this.battle(h, { hero: null, army: c.garrison, owner: c.owner, castle: c });
       if (!res.attackerWon) return;
     }
@@ -518,7 +641,7 @@ const Game = {
     for (const h of this.heroesOf(pid)) r.gold += this.bonus(h).gold;
     const p = G.players[pid];
     if (p.type === 'ai') {
-      const f = [0.85, 1, 1.25][G.settings.difficulty];
+      const f = this.aiLevel().income;
       for (const k of D.RES) r[k] = Math.round(r[k] * f);
     }
     return r;
@@ -529,6 +652,7 @@ const Game = {
     let g = Math.floor(cr.gr * (1 + (c.built.citadel ? 0.5 : 0) + (c.built.castle ? 0.5 : 0)));
     const sp = D.FACTIONS[c.fac].special;
     if (c.built.special && sp.growth && sp.growth[tier]) g += sp.growth[tier];
+    if (c.owner >= 0 && G.players[c.owner] && G.players[c.owner].type === 'ai') g = Math.round(g * this.aiLevel().growth);
     return g;
   },
   afford(p, cost, mult) {
@@ -585,7 +709,7 @@ const Game = {
     const h = p.tavern[k];
     if (!h || this.canHire(c, p)) return null;
     p.res.gold -= D.HERO_COST;
-    h.owner = p.idx; h.x = c.x; h.y = c.y; h.dest = null;
+    h.owner = p.idx; h.x = c.x; h.y = c.y; h.dest = null; h.garrison = null;
     if (!this.armyCount(h.army)) this.starterArmy(h, true);
     h.move = this.maxMove(h);
     G.heroes.push(h);
@@ -608,6 +732,7 @@ const Game = {
   castReturn(h) {
     const sp = D.SPELLS.regreso;
     if (h.mana < sp.cost) return 'Maná insuficiente';
+    if (h.garrison) return 'Está en la guarnición de un castillo';
     const cs = this.castlesOf(h.owner).filter(c => !this.heroAt(c.x, c.y));
     if (!cs.length) return 'No tienes ningún castillo libre';
     cs.sort((a, b) => U.dist(a.x, a.y, h.x, h.y) - U.dist(b.x, b.y, h.x, h.y));
@@ -626,10 +751,10 @@ const Game = {
     const diff = setup.difficulty;
     G.players = setup.players.map((s, i) => ({
       idx: i, name: D.PLAYER_COLORS[i].name, color: D.PLAYER_COLORS[i].c, fac: s.fac, type: s.type,
-      res: Object.assign({}, s.type === 'human' ? D.START_RES[diff] : D.START_RES[1]),
+      res: Object.assign({}, s.type === 'human' ? D.START_RES[diff] : D.START_RES[(D.AI_LEVEL[diff] || D.AI_LEVEL[1]).start]),
       alive: true, explored: new Array(G.w * G.h).fill(0), tavern: [],
     }));
-    for (const c of this.castles()) for (let t = 1; t <= 5; t++) c.avail[t - 1] = this.growth(c, t);
+    for (const c of this.castles()) for (let t = 1; t <= D.TIERS; t++) c.avail[t - 1] = this.growth(c, t);
     for (const p of G.players) {
       const c = this.castlesOf(p.idx)[0];
       c.garrison[0] = { cid: D.FACTIONS[c.fac].creatures[0], n: U.ri(8, 12) };
@@ -676,13 +801,35 @@ const Game = {
     G.cur = n;
     await this.startTurn();
   },
+  DWELL: { 1: 12, 2: 7, 3: 4, 4: 3 },
+  aiLevel() { return D.AI_LEVEL[G.settings.difficulty] || D.AI_LEVEL[1]; },
+  /* Partidas guardadas con versiones anteriores */
+  migrate() {
+    if ((G.version || 1) < 2) {
+      // de 5 a 6 niveles de criaturas: el nuevo nivel 4 se inserta y los niveles 4 y 5 pasan a 5 y 6
+      for (const c of this.castles()) {
+        while (c.avail.length < 5) c.avail.push(0);
+        c.avail.splice(3, 0, 0);
+        const b = c.built, o4 = b.dw4, o5 = b.dw5;
+        delete b.dw4; delete b.dw5; delete b.dw6;
+        if (o4) { b.dw4 = 1; b.dw5 = 1; }
+        if (o5) b.dw6 = 1;
+      }
+      G.version = 2;
+    }
+    for (const h of G.heroes) {
+      if (h.garrison === undefined) h.garrison = null;
+      if (h.guard) { const c = this.objAt(h.x, h.y); if (c && c.type === 'castle' && c.owner === h.owner) this.enterGarrison(h, c); }
+      delete h.guard;
+    }
+  },
   newDay() {
     G.day++;
     if ((G.day - 1) % 7 === 0) this.newWeek();
   },
   newWeek() {
-    for (const c of this.castles()) for (let t = 1; t <= 5; t++) c.avail[t - 1] += this.growth(c, t);
-    for (const o of G.objects) if (o.type === 'dwelling') o.avail += { 1: 12, 2: 7, 3: 4 }[D.CR[o.cid].tier];
+    for (const c of this.castles()) for (let t = 1; t <= D.TIERS; t++) c.avail[t - 1] += this.growth(c, t);
+    for (const o of G.objects) if (o.type === 'dwelling') o.avail += this.DWELL[D.CR[o.cid].tier] || 3;
     for (const p of G.players) if (p.alive) this.refreshTavern(p);
     G.newWeek = true;
   },
