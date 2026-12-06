@@ -10,6 +10,17 @@ const Combat = (() => {
   let cb = null;
   let view = null;
   let uidc = 1;
+  /* Azar del combate con estado visible: en un combate en directo los dos navegadores tiran los mismos dados */
+  function makeRng(seed) {
+    const r = () => {
+      const a = r.s = (r.s + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    r.s = seed | 0;
+    return r;
+  }
 
   /* ---------- Geometría hexagonal ---------- */
   const hx0 = (x, y) => x * HXW + (y & 1) * (HXW / 2);      // esquina del rectángulo que contiene el hexágono
@@ -118,6 +129,7 @@ const Combat = (() => {
       towers: o.castle ? (o.castle.built.citadel ? 1 : 0) + (o.castle.built.castle ? 1 : 0) : 0,
       terrain: o.terrain || 0, cast: [0, 0], auto: [false, false], hstat: [], human: [],
       pending: [], waitList: [], active: null, visible: false, monster: !!o.def.monster,
+      day: G.day, bgSeed: U.ri(1, 999), rng: makeRng((Math.random() * 2147483647) | 0), net: null, local: -1, peer: -1,
     };
     for (let side = 0; side < 2; side++) {
       const h = cb.heroes[side];
@@ -149,8 +161,9 @@ const Combat = (() => {
   /* ---------- Bucle principal ---------- */
   async function run(o) {
     setup(o);
-    let interactive = cb.human[0] || cb.human[1];
-    const humanInvolved = interactive;
+    // el lado que se juega en esta pantalla (-1: ninguno)
+    cb.local = cb.human[0] ? 0 : cb.human[1] ? 1 : -1;
+    let interactive = cb.local >= 0;
     if (interactive) {
       const choice = await UI.preCombat(cb, o);
       if (choice === 'auto') { cb.auto = [true, true]; interactive = false; }
@@ -163,8 +176,176 @@ const Combat = (() => {
       if (cb.visible) closeView();
     }
     const res = finish();
-    if (humanInvolved) await UI.combatResult(res, cb);
+    if (cb.local >= 0) await UI.combatResult(res, cb);
     return res;
+  }
+
+  /* ---------- Combate en directo entre dos jugadores en línea ----------
+     El estado inicial va en la partida (G.battle) y el servidor guarda la lista numerada de órdenes.
+     Los dos navegadores juegan el mismo combate con los mismos dados. Cada orden la da un solo navegador:
+     el del dueño de la tropa (las de la IA, el del jugador que tiene el turno). Nada se decide solo:
+     si falta alguien, se le espera, sin límite de tiempo. Al volver a abrir la partida se repiten deprisa
+     las órdenes ya dadas y el combate sigue donde estaba. */
+  const stackData = s => ({
+    uid: s.uid, side: s.side, slot: s.slot, cid: s.cid, n: s.n, n0: s.n0, maxHp: s.maxHp, hpTop: s.hpTop,
+    x: s.x, y: s.y, shots: s.shots, retals: s.retals, effects: s.effects, defending: s.defending, alive: s.alive,
+  });
+  function snapFull() {
+    return JSON.parse(JSON.stringify({
+      round: cb.round, day: cb.day, bgSeed: cb.bgSeed, rs: cb.rng.s, terrain: cb.terrain, fort: cb.fort, towers: cb.towers,
+      monster: cb.monster, owners: cb.owners, human: cb.human, auto: cb.auto, cast: cb.cast, hstat: cb.hstat, heroes: cb.heroes,
+      castle: cb.castle && { id: cb.castle.id, name: cb.castle.name, fac: cb.castle.fac, owner: cb.castle.owner },
+      armies: cb.armies, obst: [...cb.obst], log: cb.log.slice(-6), stacks: cb.stacks.map(stackData),
+    }));
+  }
+  function fromSnap(sn) {
+    sn = JSON.parse(JSON.stringify(sn));   // el estado inicial guardado no se toca
+    cb = {
+      round: sn.round, stacks: sn.stacks.map(s => Object.assign(s, { d: D.CR[s.cid], anim: null })), obst: new Set(sn.obst),
+      log: sn.log, over: false, winner: -1, retreat: -1, heroes: sn.heroes, owners: sn.owners, armies: sn.armies,
+      castle: sn.castle, fort: sn.fort, towers: sn.towers, terrain: sn.terrain, cast: sn.cast, auto: sn.auto, hstat: sn.hstat,
+      human: sn.human, pending: [], waitList: [], active: null, visible: false, monster: sn.monster,
+      day: sn.day, bgSeed: sn.bgSeed, rng: makeRng(sn.rs), net: null, local: -1, peer: -1,
+    };
+  }
+  /* Todo lo que cambia durante el combate: con cada orden va su huella, para detectar si los dos navegadores difieren */
+  const syncKey = () => JSON.stringify([cb.round, cb.cast, cb.auto, cb.rng.s, cb.active ? cb.active.uid : 0, cb.heroes.map(h => h ? h.mana : 0),
+    cb.pending.map(s => s.uid), cb.waitList.map(s => s.uid),
+    cb.stacks.map(s => [s.uid, s.n, s.hpTop, s.x, s.y, s.alive ? 1 : 0, s.shots, s.retals, s.defending ? 1 : 0, s.effects])]);
+  const hashKey = k => { let h = 7; for (let i = 0; i < k.length; i++) h = (Math.imul(h, 31) + k.charCodeAt(i)) | 0; return h; };
+  const encAct = a => Object.assign({}, a, a.target && a.target.uid ? { target: { uid: a.target.uid } } : {});
+  const decAct = a => {
+    if (!a || !a.target || !a.target.uid) return a;
+    const t = cb.stacks.find(s => s.uid === a.target.uid);
+    return t ? Object.assign({}, a, { target: t }) : { type: 'defend' };
+  };
+  /* El navegador que tiene el turno prepara el combate: devuelve su estado inicial */
+  async function prepareLive(o) {
+    setup(o);
+    cb.human = cb.owners.map(ow => ow >= 0 && G.players[ow].type === 'human');
+    cb.local = cb.owners[0] === Online.seat ? 0 : -1;
+    cb.peer = cb.owners[1];
+    if (cb.local === 0 && await UI.preCombat(cb, o) === 'auto') cb.auto[0] = true;
+    return snapFull();
+  }
+  /* Juega (o retoma) un combate en directo. real: en el navegador que tiene el turno, los héroes, ejércitos y
+     castillo de la partida, que reciben el resultado. Devuelve el resultado y las mejoras de nivel elegidas. */
+  async function live(B, real) {
+    fromSnap(B.init);
+    if (real) { cb.heroes = real.heroes; cb.armies = real.armies; if (real.castle) cb.castle = real.castle; }
+    const seat = Online.seat;
+    cb.local = cb.owners[0] === seat ? 0 : cb.owners[1] === seat ? 1 : -1;
+    const N = cb.net = {
+      bid: B.bid, ai: !!real, actor: B.seats[0], mine: [cb.owners[0] === seat, cb.owners[1] === seat],
+      seq: 0, log: new Map(), wake: null, cancel: null, dead: null,
+    };
+    Online.bnet = N;
+    openView();   // sin animaciones hasta alcanzar la última orden dada
+    try {
+      await Online.battleSync(N);
+      await loop();
+      goLive();
+      const res = finish();
+      res.live = true;
+      if (cb.local >= 0) await UI.combatResult(res, cb);
+      const lv = await levelPicks(res);
+      return { res, xp: lv.xp, picks: lv.picks };
+    } finally {
+      closeView();
+      if (Online.bnet === N) Online.bnet = null;
+    }
+  }
+  function goLive() {
+    if (cb.visible) return;
+    cb.visible = true;
+    if (view && view.running) { renderSides(); renderLog(); renderQueue(); updateButtons(); updateHint(); }
+  }
+  const ownerName = side => cb.owners[side] >= 0 && G.players[cb.owners[side]] ? G.players[cb.owners[side]].name : sideName(side);
+  const seatName = seat => (G.players[seat] ? G.players[seat].name : '?');
+  function setWaitHint(who, html) {
+    if (!view) return;
+    let w = null;
+    if (html) {
+      const off = who !== Online.seat && !Online.presence.includes(who);
+      w = html + '…' + (off ? ` <span class="hintKey">${U.esc(seatName(who))} no está conectado: se le espera. Podéis cerrar el juego y seguir el combate más tarde.</span>` : '');
+    }
+    if (view.waitHtml !== w) { view.waitHtml = w; updateHint(); }
+  }
+  /* Espera la orden número seq, que da otro navegador */
+  async function waitLog(seq, who, html) {
+    const N = cb.net;
+    for (let t = 1; !N.log.has(seq); t++) {
+      if (N.dead) throw N.dead;
+      setWaitHint(who, html);
+      await new Promise(res => { N.wake = res; setTimeout(res, 1000); });
+      N.wake = null;
+      if (t % 6 === 0) Online.battleSync(N);   // por si se ha perdido algún aviso
+    }
+    setWaitHint(who, null);
+    return N.log.get(seq);
+  }
+  /* Una decisión numerada. La toma esta pantalla (mine: el jugador; ai: la IA, en el navegador que tiene el turno)
+     o llega del servidor. manual: la decide el dueño del lado; si no, la IA. */
+  async function netDecision(side, manual, mineFn, aiFn, html, k) {
+    const N = cb.net, seq = ++N.seq;
+    let a = N.log.get(seq);
+    if (!a) {
+      goLive();
+      if (manual && N.mine[side]) {
+        // si otra pestaña de este mismo jugador da antes la orden, vale aquella y esta se cancela
+        const inp = mineFn();
+        N.cancel = { seq, fn: inp.cancel };
+        let mine;
+        try { mine = await inp.p; } finally { N.cancel = null; }
+        a = N.log.get(seq) || await Online.battleAct(N, seq, Object.assign(mine, { k }));
+      } else if (!manual && N.ai) a = await Online.battleAct(N, seq, Object.assign(aiFn(), { k }));
+      else a = await waitLog(seq, manual ? cb.owners[side] : N.actor, html);
+    }
+    if (k !== undefined && a.k !== undefined && a.k !== k) console.warn('Combate en directo: los dos navegadores difieren en la orden', seq);
+    return a;
+  }
+  async function netDecide(s, canWait) {
+    const side = s.side, manual = cb.human[side] && !cb.auto[side];
+    const a = await netDecision(side, manual,
+      () => ({ p: humanInput(s, canWait).then(encAct), cancel: () => submit({ type: '_server' }) }),
+      () => encAct(aiDecide(s, canWait)),
+      `Turno de ${Art.crImg(s.cid, 2, side === 1 ? 'flip' : '')} ${U.esc(name(s))}: ${manual ? `esperando la orden de ${U.esc(ownerName(side))}` : 'decide la IA'}`,
+      hashKey(syncKey()));
+    return decAct(a);
+  }
+  /* Tras el combate, el héroe ganador sube de nivel: elige la mejora su dueño, en su navegador */
+  async function levelPicks(res) {
+    const w = res.winner, h = w >= 0 ? cb.heroes[w] : null;
+    const xp = h ? Math.round(res.xp[w] || 0) : 0, picks = [];
+    if (!h || xp <= 0) return { xp, picks };
+    const wt = D.LEVEL_WEIGHTS[h.cls], keys = ['att', 'def', 'int', 'pow'];
+    const roll = () => keys[U.weighted(keys.map(k => wt[k]), cb.rng)];
+    let lvl = h.level;
+    while (h.xp + xp >= D.xpForLevel(lvl + 1)) {
+      lvl++;
+      // las opciones salen de los dados del combate: son las mismas en los dos navegadores
+      const a = roll();
+      let b = a;
+      while (b === a) b = roll();
+      const opts = [a, b], disp = Object.assign({}, h, { level: lvl });
+      for (const st of picks) disp[st]++;
+      const r = await netDecision(w, cb.human[w],
+        () => ({ p: UI.levelUp(disp, opts).then(st => ({ type: 'lvl', st })), cancel: () => UI.closeModals() }),
+        () => ({ type: 'lvl', st: opts[0] }),
+        `${U.esc(ownerName(w))} elige la mejora de nivel de ${U.esc(h.name)}`);
+      picks.push(opts.includes(r.st) ? r.st : opts[0]);
+    }
+    return { xp, picks };
+  }
+  function aiDecide(s, canWait) {
+    const c = aiChooseCast(s.side);
+    if (c) return { type: 'cast', spell: c.spell, target: c.target };
+    return aiAction(s, canWait);
+  }
+  function decide(s, canWait) {
+    if (cb.net) return netDecide(s, canWait);
+    if (cb.human[s.side] && !cb.auto[s.side] && cb.visible) return humanInput(s, canWait);
+    return aiDecide(s, canWait);
   }
   const byInit = (a, b) => sSpd(b) - sSpd(a) || a.side - b.side || a.slot - b.slot;
   function checkEnd() {
@@ -204,31 +385,21 @@ const Combat = (() => {
   async function takeTurn(s, canWait) {
     s.defending = false;
     cb.active = s;
+    if (cb.visible && view) renderQueue();
     if (s.d.regen && s.hpTop < s.maxHp) {
       s.hpTop = s.maxHp;
       if (cb.visible) fxText(s, '+regeneración', '#7dff8a');
     }
-    let act = null;
-    if (cb.human[s.side] && !cb.auto[s.side] && cb.visible) {
-      for (;;) {
-        act = await humanInput(s, canWait);
-        if (act.type === 'cast') {
-          await castSpell(s.side, act.spell, act.target);
-          act = null;
-          if (checkEnd() || !s.alive) { cb.active = null; return 'cast'; }
-          continue;
-        }
-        if (act.type === 'auto') { cb.auto[s.side] = true; act = null; }
-        break;
-      }
-    }
-    if (!act) {
-      const c = aiChooseCast(s.side);
-      if (c) {
-        await castSpell(s.side, c.spell, c.target);
+    let act;
+    for (;;) {
+      act = await decide(s, canWait);
+      if (act.type === 'cast') {
+        await castSpell(s.side, act.spell, act.target);
         if (checkEnd() || !s.alive) { cb.active = null; return 'cast'; }
+        continue;
       }
-      act = aiAction(s, canWait);
+      if (act.type === 'auto') { cb.auto[s.side] = true; continue; }
+      break;
     }
     await execute(s, act);
     cb.active = null;
@@ -307,7 +478,7 @@ const Combat = (() => {
     const r = dmgRange(a, t, o);
     const k = Math.min(a.n, 10);
     let sum = 0;
-    for (let i = 0; i < k; i++) sum += U.ri(a.d.min, a.d.max);
+    for (let i = 0; i < k; i++) sum += U.ri(a.d.min, a.d.max, cb.rng);
     return Math.max(1, Math.floor(sum * a.n / k * r.m));
   }
   function killsFor(t, dmg) {
@@ -382,8 +553,8 @@ const Combat = (() => {
     for (let i = 0; i < cb.towers; i++) {
       const ts = alive(0);
       if (!ts.length) return;
-      const t = U.pick(ts);
-      const dmg = U.ri(15, 25) + Math.floor(G.day / 7) * 3;
+      const t = U.pick(ts, cb.rng);
+      const dmg = U.ri(15, 25, cb.rng) + Math.floor(cb.day / 7) * 3;
       const nm = name(t);
       const killed = applyDmg(t, dmg);
       log(`Una torre de flechas dispara a ${nm}: ${dmg} de daño${killed ? `, mueren ${killed}` : ''}.`);
@@ -881,6 +1052,7 @@ const Combat = (() => {
       html = `${Art.uiImg('stat_att', 2)} Objetivo: ${cr(T.armed.target, T.armed.target.side)} ${U.esc(T.armed.target.d.name)} · ${I.r.min}-${I.r.max} de daño <span class="hintKey">clic sobre él para atacar · clic derecho para cancelar</span>`;
     }
     else if (T) html = `Turno de ${cr(T.s, T.s.side)} ${U.esc(name(T.s))}: mueve, ataca o elige una acción`;
+    else if (view.waitHtml) html = view.waitHtml;   // combate en directo: a quién se espera
     else if (view.hover && inb(view.hover.cx, view.hover.cy)) {
       const s = at(view.hover.cx, view.hover.cy);
       if (s) html = `${cr(s, s.side)} ${U.esc(name(s))} · ${Art.statImg('att', 1)} ${sAtt(s)} · ${Art.statImg('def', 1)} ${Math.round(sDef(s))} · Vida ${s.hpTop}/${s.maxHp} · Vel ${sSpd(s)}${s.d.shots ? ` · Disparos ${s.shots}` : ''}`;
@@ -964,7 +1136,7 @@ const Combat = (() => {
     const c = document.createElement('canvas'); c.width = AW; c.height = AH;
     const x = c.getContext('2d');
     const img = x.createImageData(AW, AH);
-    const seed = U.ri(1, 999);
+    const seed = cb.bgSeed || U.ri(1, 999);
     Art.paintTerrain(img, AW, AH, () => t, seed, 2);
     const d = img.data;
     const set = (px, py, col) => { const o = (py * AW + px) * 4; d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255; };
@@ -1013,7 +1185,7 @@ const Combat = (() => {
     layout();
     view.bg = buildBackground();
     cb.fx = [];
-    view.turn = null; view.hover = null; view.intent = null;
+    view.turn = null; view.hover = null; view.intent = null; view.waitHtml = null;
     const L = cb.heroes[0] ? cb.heroes[0].name : sideName(0), Rr = cb.heroes[1] ? cb.heroes[1].name : (cb.castle ? cb.castle.name : 'Criaturas neutrales');
     view.title.innerHTML = `${Art.uiImg('stat_att', 2)} ${U.esc(L)} contra ${U.esc(Rr)}`;
     view.root.classList.remove('hidden');
@@ -1035,6 +1207,7 @@ const Combat = (() => {
   function closeView() {
     view.running = false;
     view.turn = null;
+    view.waitHtml = null;
     view.mouse = null; view.qHover = null;
     unpin();
     UI.hideTip('combat'); UI.hideTip('cbq');
@@ -1296,6 +1469,8 @@ const Combat = (() => {
 
   return {
     run,
+    prepareLive,
+    live,
     get state() { return cb; },
   };
 })();

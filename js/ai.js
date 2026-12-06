@@ -142,6 +142,7 @@ const AI = {
         }
         const ds = Game.castleStr(o), L = Game.aiLevel();
         if (myStr < ds * L.attack) return 0;
+        if (!Game.canEngage(o.owner) && (ds > 0 || Game.heroAt(o.x, o.y))) return 0;
         // tregua inicial con los jugadores según la dificultad
         if (o.owner >= 0 && G.day < L.truce) return 0;
         // en difícil y experto, la IA va antes a por los castillos de los jugadores humanos
@@ -194,7 +195,8 @@ const AI = {
       consider(o.x, o.y, v, d);
     }
     for (const e of G.heroes) {
-      if (e.owner === h.owner || e.garrison) continue;
+      // en línea, a un jugador que no tiene la partida abierta no se le ataca
+      if (e.owner === h.owner || e.garrison || !Game.canEngage(e.owner)) continue;
       const d = dj.dist[Game.idx(e.x, e.y)];
       if (!isFinite(d)) continue;
       let es = Game.heroStr(e);

@@ -23,13 +23,8 @@ const UI = {
     $('btnHero').onclick = () => { const h = this.selHero(); if (h && this.canAct()) this.openHero(h); };
     $('btnSpells').onclick = () => { const h = this.selHero(); if (h && this.canAct()) this.spellbook(h); };
     $('btnMove').onclick = () => this.doMove();
-    $('btnSave').onclick = () => { if (this.canAct()) this.save('manual'); };
-    $('btnLoad').onclick = async () => {
-      if (!this.canAct()) return;
-      if (!localStorage.getItem('ryh_manual')) return this.msg('Cargar', 'No hay ninguna partida guardada.');
-      const r = await this.msg('Cargar partida', 'Se perderá el progreso no guardado. ¿Continuar?', ['Cargar', 'Cancelar']);
-      if (r === 0) this.load('manual');
-    };
+    $('btnSave').onclick = () => { if (this.canAct() && !G.online) Saves.saveDialog(); };
+    $('btnLoad').onclick = () => { if (G && !Game.aiTurn && !Game.busy && !this.modalOpen() && !this.combatOpen()) Saves.dialog(true); };
     $('btnMenu').onclick = () => this.showMenu();
     this.el.heroList.onclick = e => {
       const r = e.target.closest('[data-hero]');
@@ -67,9 +62,16 @@ const UI = {
 
   /* ---------- Estado ---------- */
   modalOpen() { return this.modalStack.length > 0; },
+  closeModals() { while (this.modalStack.length) this.modalStack[0].close(); },
+  /* En una partida en línea no hay «Guardar»: se guarda sola en el servidor */
+  netMode(on) {
+    const b = document.getElementById('btnSave');
+    if (b) b.classList.toggle('hidden', !!on);
+    Online.renderChip();
+  },
   combatOpen() { return !this.el.combat.classList.contains('hidden'); },
   canAct() {
-    return G && !G.over && !this.inMenu && !Game.busy && !Game.aiTurn && Game.cur().type === 'human' && !this.modalOpen() && !this.combatOpen();
+    return G && !G.over && !this.inMenu && !Game.busy && !Game.aiTurn && Game.isHuman(G.cur) && !this.modalOpen() && !this.combatOpen();
   },
   viewerP() { return G && G.players[Game.viewer]; },
   selHero() {
@@ -1046,13 +1048,15 @@ const UI = {
       return { html: `<div class="pcSide" style="border-color:${Game.ownerColor(cb.owners[i])}"><div class="pcTitle">${title}</div><div class="muted">${Game.ownerName(cb.owners[i])}</div><div class="aLine">${this.armyLine(x.army)}</div></div>`, str };
     };
     const a = side(0, o.att), d = side(1, o.def);
-    const hs = cb.human[0] ? 0 : 1;
+    const hs = cb.local >= 0 ? cb.local : cb.human[0] ? 0 : 1;
     const [t, col] = Game.threat(hs === 0 ? a.str : d.str, hs === 0 ? d.str : a.str);
-    return this.msg(`${Art.uiImg('stat_att', 2)} ¡Combate!`, `<div class="pcWrap">${a.html}<div class="vs">VS</div>${d.html}</div><div class="center">Valoración: <b style="color:${col}">${t}</b></div>`,
-      [`${Art.uiImg('stat_att', 2)} Luchar`, `${Art.uiImg('sp_rayo', 2)} Resolución rápida`], false).then(r => r === 1 ? 'auto' : 'fight');
+    // en línea, con el defensor conectado, el combate se juega en directo
+    const live = cb.peer >= 0 ? `<div class="center small">${Art.uiImg('ui_people', 1)} <b>${U.esc(G.players[cb.peer].name)}</b> defenderá en directo desde su navegador, orden a orden. Si alguien se desconecta, el combate le espera.</div>` : '';
+    return this.msg(`${Art.uiImg('stat_att', 2)} ¡Combate!`, `<div class="pcWrap">${a.html}<div class="vs">VS</div>${d.html}</div><div class="center">Valoración: <b style="color:${col}">${t}</b></div>${live}`,
+      [`${Art.uiImg('stat_att', 2)} Luchar`, `${Art.uiImg('sp_rayo', 2)} ${cb.peer >= 0 ? 'Mis tropas en automático' : 'Resolución rápida'}`], false).then(r => r === 1 ? 'auto' : 'fight');
   },
   combatResult(res, cb) {
-    const hs = cb.human[0] ? 0 : 1;
+    const hs = cb.local >= 0 ? cb.local : cb.human[0] ? 0 : 1;
     const won = res.winner === hs;
     const loss = l => l.map(x => `<span class="aChip">${Art.crImg(x.cid, 1)}<b>${x.n}</b></span>`).join('') || '<span class="muted">Ninguna</span>';
     const wh = res.heroes[res.winner];
@@ -1072,7 +1076,7 @@ const UI = {
     const humans = G.players.filter(q => q.type === 'human' && q.alive).length;
     const hs = Game.heroesOf(p.idx), cs = Game.castlesOf(p.idx);
     if (hs.length) R.centerOn(hs[0].x, hs[0].y); else if (cs.length) R.centerOn(cs[0].x, cs[0].y);
-    if (humans > 1) await this.msg(`Turno de ${p.name}`, `<div class="bigIcon">${Art.img(Art.spr('art_estandarte', { r: p.color }, p.color), 6)}</div><div class="center">Pasa el control a <b style="color:${p.color}">${p.name}</b>.</div>`, ['Comenzar']);
+    if (humans > 1 && !G.online) await this.msg(`Turno de ${p.name}`, `<div class="bigIcon">${Art.img(Art.spr('art_estandarte', { r: p.color }, p.color), 6)}</div><div class="center">Pasa el control a <b style="color:${p.color}">${p.name}</b>.</div>`, ['Comenzar']);
     if (hs.length) this.select('hero', hs[0].id);
     this.refresh();
     if (G.day > 1 && (G.day - 1) % 7 === 0 && G.weekMsgFor !== G.day + ':' + p.idx) {
@@ -1080,7 +1084,7 @@ const UI = {
       this.feed(`Comienza la semana ${Math.floor((G.day - 1) / 7) + 1}: tus castillos tienen nuevas criaturas y la taberna, nuevos héroes.`);
     }
     if (!cs.length && hs.length) this.feed('¡No te queda ningún castillo! Conquista uno.');
-    this.save('auto', true);
+    if (G.online) await Online.myTurn(p); else Saves.auto();
   },
   aiTurn(p) {
     this.path = null;
@@ -1090,38 +1094,39 @@ const UI = {
   },
   gameOver(win, p) {
     this.el.ai.classList.add('hidden');
-    const title = win ? (G.players.filter(q => q.type === 'human').length > 1 ? `¡${p.name} gana!` : '¡Victoria!') : 'Derrota';
+    // en línea, cada jugador ve su propio resultado
+    if (G.online) { const me = this.viewerP(); win = !!(win && p && me && p.idx === me.idx); }
+    const title = win ? (!G.online && G.players.filter(q => q.type === 'human').length > 1 ? `¡${p.name} gana!` : '¡Victoria!') : 'Derrota';
+    const lost = G.online && p ? `${U.esc(p.name)} se ha hecho con el reino tras ${G.day} días.` : 'Has perdido todos tus castillos y héroes.';
     const body = win ? `<div class="bigIcon">${Art.uiImg('art_corona', 6)}</div><div class="center">Todos tus rivales han caído. El reino es tuyo tras ${G.day} días.</div>`
-      : `<div class="bigIcon">${Art.uiImg('ui_skull', 6)}</div><div class="center">Has perdido todos tus castillos y héroes.</div>`;
+      : `<div class="bigIcon">${Art.uiImg('ui_skull', 6)}</div><div class="center">${lost}${G.online && !G.over ? '<br>Puedes seguir mirando cómo acaba la partida.' : ''}</div>`;
+    if (G.online && !G.over && Game.isHuman(G.cur) && !G.players[G.cur].alive) {
+      // eliminado en mi propio turno: se pasa el turno para que la partida siga
+      const go = () => { if (!G.online || G.over || !Game.isHuman(G.cur)) return; if (Game.busy) setTimeout(go, 300); else Game.endTurn(); };
+      setTimeout(go, 300);
+    }
     setTimeout(async () => {
       const r = await this.msg(title, body, ['Menú principal', 'Ver el mapa']);
       if (r === 0) this.showMenu();
     }, 50);
   },
 
-  /* ---------- Guardar y cargar ---------- */
-  save(slot, silent) {
-    try {
-      localStorage.setItem('ryh_' + slot, JSON.stringify(G));
-      localStorage.setItem('ryh_' + slot + '_meta', JSON.stringify({ day: Game.dateStr(), when: new Date().toLocaleString('es-ES'), w: G.w }));
-      if (!silent) this.feed('Partida guardada.');
-    } catch (e) {
-      if (!silent) this.msg('Error', 'No se pudo guardar: ' + U.esc(e.message));
-    }
-  },
-  load(slot) {
-    const s = localStorage.getItem('ryh_' + slot);
-    if (!s) return this.msg('Cargar', 'No hay partida guardada.');
-    try {
-      G = JSON.parse(s);
-    } catch (e) { return this.msg('Error', 'La partida guardada está dañada.'); }
-    while (this.modalStack.length) this.modalStack[0].close();
+  /* ---------- Cargar una partida guardada (ver Saves en net.js) ---------- */
+  loadState(st) {
+    if (Online.id) Online.detach();
+    this.closeModals();
+    G = st;
     Game.rebuildIndex();
     Game.migrate();
+    delete G.online;
     Game.busy = 0; Game.aiTurn = false;
+    const cur = G.players[G.cur];
+    Game.viewer = cur.type === 'human' ? cur.idx : Math.max(0, G.players.findIndex(p => p.type === 'human'));
+    Saves.begin();
     this.showGame();
     R.prerender();
-    if (G.players[G.cur].type === 'human') this.humanTurn(G.players[G.cur]);
+    R.fogDirty = true;
+    if (G.phase !== 'start' && cur.type === 'human') this.humanTurn(cur);
     else Game.startTurn();
   },
 
@@ -1133,15 +1138,16 @@ const UI = {
     R.resize();
   },
   showMenu() {
+    // al salir al menú: autoguardado; en línea, se sube lo pendiente y se desconecta
+    if (Online.id) Online.leave();
+    else if (!this.inMenu && G && !G.over && !Game.aiTurn && !Game.busy) Saves.auto();
     this.inMenu = true;
     this.hideTip();
     this.el.app.classList.add('hidden');
     this.el.menu.classList.remove('hidden');
-    const meta = k => { try { return JSON.parse(localStorage.getItem('ryh_' + k + '_meta') || 'null'); } catch (e) { return null; } };
-    const mManual = meta('manual'), mAuto = meta('auto');
     const facOpts = `<option value="-1">Aleatoria</option>` + D.FACTIONS.map((f, i) => `<option value="${i}">${f.name}</option>`).join('');
     const defaults = ['human', 'ai', 'none', 'none'];
-    const canResume = G && !G.over;
+    const canResume = G && !G.over && (!G.online || Online.lastJoin);
     this.el.menu.innerHTML = `<div class="menuBox">
       <div class="menuBanner">${D.FACTIONS.map((f, i) => Art.img(Art.castle(i, -1), 2)).join('')}</div><h1>Reinos y Héroes</h1>
       <div class="sub">Estrategia fantástica por turnos</div>
@@ -1149,7 +1155,7 @@ const UI = {
       <div class="setup">
         <h3>Jugadores</h3>
         ${D.PLAYER_COLORS.map((c, i) => `<div class="pRow"><span class="pdot big" style="background:${c.c}"></span><b>${c.name}</b>
-          <select id="pt${i}"><option value="human">Humano</option><option value="ai">IA</option><option value="none">—</option></select>
+          <select id="pt${i}"><option value="human">Humano</option><option value="friend" disabled>Amigo (en línea)</option><option value="ai">IA</option><option value="none">—</option></select>
           <select id="pf${i}">${facOpts}</select></div>`).join('')}
         <h3>Mapa</h3>
         <div class="pRow"><label>Tamaño</label><select id="mSize">${[[36, 'Pequeño'], [48, 'Mediano'], [64, 'Grande'], [96, 'Enorme'], [128, 'Gigante']].map(([n, t]) => `<option value="${n}" ${n === (this.prefs.mSize || 48) ? 'selected' : ''}>${t} (${n}×${n})</option>`).join('')}</select>
@@ -1168,9 +1174,11 @@ const UI = {
       </div>
       <div class="btnRow"><button class="primary big" id="mStart">${Art.uiImg('stat_att', 2)} Nueva partida</button></div>
       <div class="btnRow">
-        <button id="mLoadM" ${mManual ? '' : 'disabled'}>${Art.uiImg('ui_load', 2)} Cargar guardada${mManual ? `<br><small>${mManual.day}</small>` : ''}</button>
-        <button id="mLoadA" ${mAuto ? '' : 'disabled'}>${Art.uiImg('ui_end', 2)} Autoguardado${mAuto ? `<br><small>${mAuto.day}</small>` : ''}</button>
+        <button id="mContinue" class="hidden"></button>
+        <button id="mSaves">${Art.uiImg('ui_load', 2)} Partidas guardadas</button>
       </div>
+      <div id="mOnline" class="onlineBox"></div>
+      <div id="mNet" class="muted small center"></div>
       <details class="howto"><summary>Cómo se juega</summary>
         <ul>
           <li><b>Héroes:</b> clic en un destino para ver la ruta (verde = hoy, rojo = días siguientes) y otro clic (o Espacio) para ir; clic derecho o Esc la borra. El cursor y la información emergente te dicen qué pasará: mover, atacar, recoger, entrar...</li>
@@ -1184,13 +1192,15 @@ const UI = {
           <li><b>Combate:</b> cada tropa actúa según su velocidad. Mueve, ataca (elige el lado del ataque con la posición del ratón), dispara, espera o defiéndete. Tu héroe puede lanzar un hechizo por ronda.</li>
           <li><b>Información en combate:</b> pasa el ratón sobre una tropa para ver su vida, velocidad y atributos; clic derecho la deja fija. Al apuntar a un enemigo verás el daño estimado; con la confirmación activada, el primer clic marca el objetivo y el segundo ataca.</li>
           <li><b>Victoria:</b> elimina a todos los rivales (sin castillos ni héroes).</li>
+          <li><b>Partidas guardadas:</b> «Guardar» pide un nombre (con un nombre que ya existe, se sobrescribe). Cada partida tiene además su propio autoguardado, que se pone al día durante el turno. Todas están en «Partidas guardadas»; con el servidor del juego, se guardan en él.</li>
+          <li><b>En línea:</b> con el juego abierto desde su servidor, pon a tus amigos como «Amigo (en línea)» y envía a cada uno su enlace. Cada cual juega su turno desde su navegador; la partida se guarda sola en el servidor y aparece en el menú, en «Partidas en línea».</li>
           <li><b>Atajos:</b> E fin de turno · N siguiente héroe · H ficha · B hechizos · C castillos · Esc borrar ruta · G rejilla · flechas, arrastrar o llevar el ratón al borde de la pantalla para desplazar el mapa · rueda del ratón o + y − para acercar o alejar.</li>
         </ul>
       </details>
     </div>`;
     defaults.forEach((d, i) => { document.getElementById('pt' + i).value = d; });
     const $ = id => document.getElementById(id);
-    if (canResume) $('mResume').onclick = () => { this.showGame(); this.refresh(); };
+    if (canResume) $('mResume').onclick = () => { if (G.online) return Online.rejoin(); this.showGame(); this.refresh(); };
     $('mFast').onchange = e => { this.prefs.cbFast = e.target.checked; this.savePrefs(); };
     $('mAnim').onchange = e => { this.prefs.anim = e.target.checked; Art.setAnim(this.prefs.anim); this.savePrefs(); };
     // ---- generador: la vista previa usa la misma semilla y las mismas facciones que la partida
@@ -1244,13 +1254,45 @@ const UI = {
     for (let i = 0; i < 4; i++) { $('pt' + i).onchange = preview; $('pf' + i).onchange = preview; }
     preview();
     $('mConfirm').onchange = e => { this.prefs.cbConfirm = e.target.checked; this.savePrefs(); };
-    $('mLoadM').onclick = () => this.load('manual');
-    $('mLoadA').onclick = () => this.load('auto');
-    $('mStart').onclick = () => {
+    $('mSaves').onclick = () => Saves.dialog(false);
+    $('mStart').onclick = async () => {
       const st = setupNow();
       if (st.players.length < 2) return this.msg('Jugadores', 'Necesitas al menos dos jugadores.');
       if (!st.players.some(p => p.type === 'human')) return this.msg('Jugadores', 'Necesitas al menos un jugador humano.');
+      if (st.players.some(p => p.type === 'friend')) {
+        // partida en línea: «Humano» es solo el anfitrión; cada amigo juega desde su navegador
+        if (!Net.server) return this.msg('Partida en línea', 'Para jugar en línea hay que abrir el juego desde su servidor (el contenedor). Así abierto solo se puede jugar en esta pantalla.');
+        if (st.players.filter(p => p.type === 'human').length !== 1) return this.msg('Partida en línea', 'En una partida en línea, «Humano» eres solo tú: tus amigos van como «Amigo (en línea)» y cada uno juega desde su navegador.');
+        if (Net.locked && !(await Net.askKey())) return;
+        st.online = true;
+        st.host = st.players.findIndex(p => p.type === 'human');
+        for (const p of st.players) if (p.type === 'friend') p.type = 'human';
+      }
       this.startGame(st);
+    };
+    if (Net.ready) Net.ready.then(() => this.menuNet());
+  },
+  /* Lo que depende del servidor: amigos en línea, «Continuar», partidas en línea y estado */
+  async menuNet() {
+    const $ = id => document.getElementById(id);
+    if (!this.inMenu || !$('mNet')) return;
+    for (let i = 0; i < 4; i++) {
+      const o = $('pt' + i) && $('pt' + i).querySelector('option[value=friend]');
+      if (o) { o.disabled = !Net.server; o.title = Net.server ? '' : 'Necesita el servidor del juego'; }
+    }
+    $('mNet').innerHTML = !Net.server ? 'Sin servidor: las partidas se guardan en este navegador. Para jugar en línea con amigos, abre el juego desde su servidor (ver README).'
+      : Net.locked ? 'Este servidor pide una clave para guardar y crear partidas en línea. <button class="mini" id="mKey">Introducir la clave</button>'
+        : 'Conectado al servidor: las partidas se guardan en él y puedes jugar en línea con amigos.';
+    if ($('mKey')) $('mKey').onclick = async () => { if (await Net.askKey()) this.menuNet(); };
+    Online.menuList($('mOnline'));
+    // «Continuar»: la partida guardada más reciente
+    const { saves } = await Saves.list();
+    const b = $('mContinue'), s = saves[0];
+    if (!b || !this.inMenu || !s) return;
+    b.innerHTML = `${Art.uiImg('ui_end', 2)} Continuar<br><small>${U.esc(s.name)}${s.info && s.info.date ? ' · ' + U.esc(s.info.date) : ''}</small>`;
+    b.classList.remove('hidden');
+    b.onclick = async () => {
+      try { this.loadState(await Saves.get(s)); } catch (e) { this.msg('Error', 'No se pudo cargar: ' + U.esc(e.message)); }
     };
   },
   genOpts() {
@@ -1267,12 +1309,24 @@ const UI = {
       btn.disabled = true; btn.textContent = 'Generando el mapa…';
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     }
+    const prevG = G;
     Game.newGame(setup);
+    if (setup.online) {
+      Game.viewer = setup.host;
+      try { await Online.create(); } catch (e) {
+        G = prevG;
+        if (G) Game.rebuildIndex();
+        this.showMenu();
+        return this.msg('Partida en línea', `No se pudo crear la partida en el servidor: ${U.esc(e.message)}`);
+      }
+    } else if (Online.id) Online.detach();
+    Saves.begin();
     this.showGame();
     R.prerender();
     const p = G.players[Game.viewer];
     const c = Game.castlesOf(p.idx)[0];
     R.centerOn(c.x, c.y);
+    if (G.online) { this.refresh(); await Online.dialog(true); return Online.resume(); }
     await Game.startTurn();
   },
 };

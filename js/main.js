@@ -1,9 +1,26 @@
 'use strict';
 /* Arranque */
 window.addEventListener('DOMContentLoaded', () => {
+  Net.init();
   R.init();
   UI.init();
-  window.addEventListener('beforeunload', () => {
-    if (G && !G.over && !UI.inMenu && !Game.aiTurn && !Game.busy) UI.save('auto', true);
-  });
+  // enlace de una partida en línea: ?partida=ID&asiento=CÓDIGO
+  const q = new URLSearchParams(location.search);
+  if (q.get('partida') && q.get('asiento')) {
+    Net.ready.then(() => Online.join(q.get('partida'), q.get('asiento'))).catch(e => {
+      try { history.replaceState(null, '', location.pathname); } catch (er) { /* file:// */ }
+      UI.msg('Partida en línea', `No se pudo entrar en la partida: ${U.esc(e.message)}`);
+    });
+  }
+  // autoguardado: cada 20 s durante el turno (si ha cambiado algo) y al ocultar o cerrar la pestaña
+  const quiet = () => G && !UI.inMenu && !Game.aiTurn && !Game.busy && !UI.combatOpen();
+  setInterval(() => { if (!Online.id && quiet() && UI.canAct()) Saves.auto(); }, 20000);
+  const flush = () => {
+    if (!quiet()) return;
+    if (Online.id) Online.push(true);
+    else Saves.auto({ keepalive: true });
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); else Online.seen(); });
+  window.addEventListener('pagehide', () => { flush(); Online.pageHide(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) Online.pageShow(); });
 });

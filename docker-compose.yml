@@ -1,0 +1,20 @@
+# docker compose up -d --build   →   http://localhost:8080
+services:
+  heroes:
+    build: .
+    image: reinos-y-heroes
+    container_name: reinos-y-heroes
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Clave opcional: si la defines, hará falta para guardar partidas y crear partidas en línea.
+      # Los enlaces de invitación funcionan sin ella. Muy recomendable si la URL es pública.
+      ACCESS_KEY: ${ACCESS_KEY:-}
+      # Días sin jugar tras los que se borra una partida en línea
+      GAME_TTL_DAYS: "120"
+    volumes:
+      - heroes-data:/data
+
+volumes:
+  heroes-data:

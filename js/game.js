@@ -46,7 +46,15 @@ const Game = {
     return o && o.type === 'castle' ? o : this.castleFoot().get(this.idx(x, y)) || null;
   },
   tileCost(x, y) { const i = this.idx(x, y); return G.road[i] ? D.ROAD_COST : D.TERRAIN[G.terrain[i]].cost; },
-  isHuman(pid) { return pid >= 0 && G.players[pid] && G.players[pid].type === 'human'; },
+  /* Humano que juega en esta pantalla (en una partida en línea, solo el de este navegador) */
+  isHuman(pid) { return pid >= 0 && !!G.players[pid] && G.players[pid].type === 'human' && (!G.online || pid === Online.seat); },
+  newId() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); },
+  /* Aviso para un jugador en línea que no está delante: lo ve al empezar su turno */
+  tell(pid, text) {
+    if (!G.online || pid < 0 || !G.players[pid] || G.players[pid].type !== 'human' || this.isHuman(pid)) return;
+    G.news = G.news || {};
+    G.news[pid] = (G.news[pid] || []).concat(text).slice(-20);
+  },
   ownerName(pid) { return pid < 0 ? 'Neutral' : G.players[pid].name; },
   ownerColor(pid) { return pid < 0 ? D.NEUTRAL_COLOR : G.players[pid].color; },
   dateStr() {
@@ -343,8 +351,8 @@ const Game = {
         return;
       }
       const castle = (o && o.type === 'castle') ? o : null;
-      const res = await this.battle(h, { hero: other, army: other.army, owner: other.owner, castle });
-      if (!res.attackerWon || !castle) return;
+      const res = await this.battle(h, { hero: other, army: other.army, owner: other.owner, castle }, castle ? { kind: 'enter', castle: castle.id, cost: st ? st.cost : 0 } : null);
+      if (res.handled || !res.attackerWon || !castle) return;
     }
     if (!o) return;
     switch (o.type) {
@@ -532,15 +540,19 @@ const Game = {
       } else AI.atCastle(h);
       return;
     }
-    const gh = this.garrisonHero(c);
+    const gh = this.garrisonHero(c), then = { kind: 'capture', castle: c.id, cost: st ? st.cost : 0 };
     if (gh) {
-      const res = await this.battle(h, { hero: gh, army: gh.army, owner: c.owner, castle: c });
-      if (!res.attackerWon) return;
+      const res = await this.battle(h, { hero: gh, army: gh.army, owner: c.owner, castle: c }, then);
+      if (res.handled || !res.attackerWon) return;
     } else if (this.armyCount(c.garrison) > 0) {
-      const res = await this.battle(h, { hero: null, army: c.garrison, owner: c.owner, castle: c });
-      if (!res.attackerWon) return;
+      const res = await this.battle(h, { hero: null, army: c.garrison, owner: c.owner, castle: c }, then);
+      if (res.handled || !res.attackerWon) return;
     }
+    return this.captureCastle(h, c, st);
+  },
+  async captureCastle(h, c, st) {
     if (!G.heroes.includes(h)) return;
+    const p = G.players[h.owner];
     const prev = c.owner;
     c.owner = h.owner;
     c.garrison = new Array(7).fill(null);
@@ -551,6 +563,7 @@ const Game = {
     if (p.type === 'human' || this.isHuman(prev) || this.seenByViewer(c.x, c.y)) UI.feed(`${p.name} conquista ${c.name}${prev >= 0 ? ' a ' + G.players[prev].name : ''}.`);
     if (p.type === 'human') await UI.msg('¡Castillo conquistado!', `<div class="bigIcon">${Art.img(Art.castle(c.fac, c.owner), 4)}</div><b>${U.esc(c.name)}</b> (${D.FACTIONS[c.fac].name}) ahora te pertenece.`);
     else if (this.isHuman(prev)) await UI.msg('Castillo perdido', `<div class="bigIcon">${Art.img(Art.castle(c.fac, c.owner), 4)}</div>${p.name} ha conquistado <b>${U.esc(c.name)}</b>.`);
+    this.tell(prev, `${p.name} te ha conquistado ${c.name}.`);
     this.checkElimination();
   },
   visitCastle(h, c) {
@@ -582,7 +595,12 @@ const Game = {
   async fightMonster(h, m) {
     return this.battle(h, { hero: null, army: this.splitMonster(m), owner: -1, monster: m });
   },
-  async battle(h, def) {
+  /* En línea, contra un jugador de otro navegador el combate es en directo: solo si tiene la partida abierta */
+  liveFoe(pid) { return !!G.online && pid >= 0 && !!G.players[pid] && G.players[pid].type === 'human' && pid !== Online.seat; },
+  canEngage(pid) { return !this.liveFoe(pid) || Online.present(pid); },
+  /* then: lo que sigue si gana el atacante (entrar en el castillo o conquistarlo), para poder retomarlo */
+  async battle(h, def, then) {
+    if (!def.monster && this.liveFoe(def.owner)) return this.startLive(h, def, then);
     const att = { hero: h, army: h.army, owner: h.owner };
     const terrain = G.terrain[this.idx(h.x, h.y)];
     this.busy++;
@@ -603,9 +621,82 @@ const Game = {
       this.killHero(h, res.retreat === 0);
       if (def.hero && G.heroes.includes(def.hero)) await this.gainXp(def.hero, res.xp[1]);
     }
+    if (def.owner >= 0 && !def.monster) {
+      // en línea, el defensor no estaba delante: se le cuenta al empezar su turno
+      const who = `${G.players[h.owner].name} (${h.name})`;
+      const what = def.hero ? `tu héroe ${def.hero.name}${def.castle ? ' en ' + def.castle.name : ''}` : def.castle ? `la guarnición de ${def.castle.name}` : 'tus tropas';
+      this.tell(def.owner, res.winner === 0 ? `${who} venció a ${what}.` : `${what[0].toUpperCase() + what.slice(1)} resistió el ataque de ${who}.`);
+    }
     this.checkElimination();
     UI.refresh();
     return { attackerWon: res.winner === 0 };
+  },
+  /* Empieza un combate en directo: queda guardado en la partida (G.battle) y en el servidor */
+  async startLive(h, def, then) {
+    const foe = G.players[def.owner];
+    if (!Online.present(def.owner)) {
+      if (this.isHuman(h.owner)) await UI.msg('Combate en línea', `<div class="center"><b style="color:${foe.color}">${U.esc(foe.name)}</b> no tiene la partida abierta.<br>Contra otro jugador solo se lucha con los dos conectados: inténtalo cuando vuelva.</div>`);
+      return { attackerWon: false, handled: true };
+    }
+    const terrain = G.terrain[this.idx(h.x, h.y)];
+    this.busy++;
+    let init;
+    try {
+      init = await Combat.prepareLive({ att: { hero: h, army: h.army, owner: h.owner }, def, terrain, castle: def.castle || null });
+    } finally { this.busy--; }
+    const B = {
+      bid: this.newId(), seats: [Online.seat, def.owner], att: h.id,
+      def: { hero: def.hero ? def.hero.id : null, castle: def.castle ? def.castle.id : null, owner: def.owner },
+      then: then || null, init,
+    };
+    try {
+      await Online.battleOpen(B);
+    } catch (e) {
+      if (this.isHuman(h.owner)) await UI.msg('Combate en línea', `No se ha podido empezar el combate: ${U.esc(e.message)}`);
+      return { attackerWon: false, handled: true };
+    }
+    G.battle = B;
+    Online.push();
+    return this.runLive();
+  },
+  /* Juega o retoma (al volver a abrir la partida) el combate en directo de G.battle y aplica su resultado */
+  async runLive() {
+    const B = G.battle;
+    const h = G.heroes.find(x => x.id === B.att);
+    const dh = B.def.hero != null ? G.heroes.find(x => x.id === B.def.hero) : null;
+    const c = B.def.castle != null ? this.obj(B.def.castle) : null;
+    if (!h || (B.def.hero != null && !dh) || (B.def.castle != null && !c)) {
+      delete G.battle;
+      Online.battleClose(B.bid);
+      Online.push();
+      return { attackerWon: false, handled: true };
+    }
+    this.busy++;
+    let out;
+    try {
+      out = await Combat.live(B, { heroes: [h, dh], armies: [h.army, dh ? dh.army : c.garrison], castle: c });
+    } finally { this.busy--; }
+    const { res, xp, picks } = out;
+    let win;
+    if (res.winner === 0) { if (dh) this.killHero(dh, res.retreat === 1); win = h; } else { this.killHero(h, res.retreat === 0); win = dh; }
+    if (win && G.heroes.includes(win) && xp > 0) {
+      win.xp += xp;
+      if (this.isHuman(win.owner)) R.float(win.x, win.y, `+${xp}`, null, Art.trim(Art.spr('ui_star')));
+      // las mejoras de nivel las ha elegido el dueño del héroe en su navegador
+      for (const st of picks) { win.level++; win[st]++; }
+    }
+    delete G.battle;
+    this.checkElimination();
+    UI.refresh();
+    const then = B.then, tc = then && this.obj(then.castle);
+    if (res.winner === 0 && tc && G.heroes.includes(h) && !G.over) {
+      if (then.kind === 'enter') await this.enterCastle(h, tc, { cost: then.cost });
+      else await this.captureCastle(h, tc, { cost: then.cost });
+    }
+    if (G.heroes.includes(h)) h.dest = null;
+    // primero la partida con el resultado; después se borran las órdenes del combate
+    Online.push().then(() => Online.battleClose(B.bid));
+    return { attackerWon: res.winner === 0, handled: true };
   },
   async gainXp(h, amt) {
     amt = Math.round(amt || 0);
@@ -767,20 +858,29 @@ const Game = {
       this.reveal(p.idx, c.x, c.y, 9);
     }
     G.cur = 0; G.day = 1;
+    // identificador de la partida (un autoguardado por partida) y contador de turnos
+    G.gid = this.newId(); G.turnNo = 0; G.phase = 'start';
     this.viewer = G.players.findIndex(p => p.type === 'human');
   },
   async startTurn() {
     if (G.over) return;
     const p = this.cur();
-    const inc = this.income(p.idx);
-    for (const k of D.RES) p.res[k] += inc[k];
-    for (const h of this.heroesOf(p.idx)) {
-      h.move = this.maxMove(h);
-      const mx = this.maxMana(h);
-      if (h.mana < mx) h.mana = Math.min(mx, h.mana + this.manaRegen(h));
+    // en línea, el turno de otro jugador lo empieza su propio navegador
+    if (p.type === 'human' && !this.isHuman(p.idx)) { G.phase = 'start'; await Online.handoff(p); return; }
+    // un turno de la IA que quedó a medias por un combate en directo: sigue donde estaba
+    if (G.phase !== 'play' || p.type === 'human') {
+      G.turnNo = (G.turnNo || 0) + 1;
+      G.phase = 'play';
+      const inc = this.income(p.idx);
+      for (const k of D.RES) p.res[k] += inc[k];
+      for (const h of this.heroesOf(p.idx)) {
+        h.move = this.maxMove(h);
+        const mx = this.maxMana(h);
+        if (h.mana < mx) h.mana = Math.min(mx, h.mana + this.manaRegen(h));
+      }
+      for (const c of this.castlesOf(p.idx)) c.builtToday = false;
+      for (const c of this.castlesOf(p.idx)) this.reveal(p.idx, c.x, c.y, 6);
     }
-    for (const c of this.castlesOf(p.idx)) c.builtToday = false;
-    for (const c of this.castlesOf(p.idx)) this.reveal(p.idx, c.x, c.y, 6);
     if (p.type === 'human') {
       await UI.humanTurn(p);
     } else {
@@ -798,7 +898,7 @@ const Game = {
       n = (n + 1) % G.players.length;
       if (n === 0) this.newDay();
     } while (!G.players[n].alive && guard++ < 10);
-    G.cur = n;
+    G.cur = n; G.phase = 'start';
     await this.startTurn();
   },
   DWELL: { 1: 12, 2: 7, 3: 4, 4: 3 },
@@ -817,6 +917,8 @@ const Game = {
       }
       G.version = 2;
     }
+    if (!G.gid) G.gid = this.newId();
+    if (G.turnNo === undefined) G.turnNo = 0;
     for (const h of G.heroes) {
       if (h.garrison === undefined) h.garrison = null;
       if (h.guard) { const c = this.objAt(h.x, h.y); if (c && c.type === 'castle' && c.owner === h.owner) this.enterGarrison(h, c); }
@@ -835,16 +937,20 @@ const Game = {
   },
   checkElimination() {
     if (G.over) return;
+    let meOut = false;
     for (const p of G.players) {
       if (!p.alive) continue;
       if (this.castlesOf(p.idx).length === 0 && this.heroesOf(p.idx).length === 0) {
         p.alive = false;
         UI.feed(`${p.name} ha sido eliminado.`);
+        if (G.online && this.isHuman(p.idx)) meOut = true;
       }
     }
     const alive = G.players.filter(p => p.alive);
     const humans = alive.filter(p => p.type === 'human');
     if (humans.length === 0) { G.over = true; UI.gameOver(false); }
     else if (alive.length === 1) { G.over = true; UI.gameOver(true, alive[0]); }
+    else if (meOut) UI.gameOver(false);   // en línea: los demás siguen jugando
+    if (G.over && G.online) Online.push();
   },
 };

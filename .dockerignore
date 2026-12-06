@@ -1,0 +1,11 @@
+.git
+.gitignore
+.claude
+.dockerignore
+Dockerfile
+docker-compose.yml
+README.md
+video
+data
+node_modules
+*.log
