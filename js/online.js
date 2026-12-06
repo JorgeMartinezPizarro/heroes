@@ -124,7 +124,7 @@ const Online = {
   welcome(meta) {
     const p = G.players[this.seat], host = meta.host != null && meta.host !== this.seat ? G.players[meta.host] : null;
     return UI.msg('Partida en línea', `<div class="center"><span class="pdot big" style="background:${p.color}"></span> Entras como <b>${U.esc(p.name)}</b> (${D.PLAYER_COLORS[p.idx].name})${host ? `, invitado por <b>${U.esc(host.name)}</b>` : ''}.</div>
-      <ul class="news"><li>Tu enlace es personal: siempre entra como ${U.esc(p.name)}, desde cualquier navegador. No lo compartas.</li>${this.rules()}</ul>`);
+      <ul class="news"><li>Tu enlace es personal: siempre entra como ${U.esc(p.name)}, desde cualquier navegador. No lo compartas.</li>${this.rules()}</ul>`, null, true, { keep: true });
   },
   /* Aceptar una invitación: lo primero, el nombre. d: lo que se sabe de la partida (inviteInfo o Room.inviteInfo).
      Devuelve la ficha de la partida ya aceptada, o null */
@@ -267,7 +267,7 @@ const Online = {
   },
   apply(state, meta, first) {
     const prev = G;
-    UI.closeModals();
+    UI.closeModals(true);   // las ventanas de la versión anterior (castillo, héroe...); los avisos, no
     G = state;
     Game.rebuildIndex();
     Game.migrate();

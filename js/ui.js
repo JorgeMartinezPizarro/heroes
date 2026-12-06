@@ -62,7 +62,9 @@ const UI = {
 
   /* ---------- Estado ---------- */
   modalOpen() { return this.modalStack.length > 0; },
-  closeModals() { while (this.modalStack.length) this.modalStack[0].close(); },
+  /* stale: solo las ventanas que dependen de la partida anterior (al llegar otra versión en línea);
+     los avisos marcados con keep (la derrota, la bienvenida) no dependen de ella y se quedan */
+  closeModals(stale) { for (const m of this.modalStack.slice()) if (!stale || !m.keep) m.close(); },
   /* En una partida en línea, «Guardar» explica que se guarda sola en el servidor (y sube lo pendiente) */
   netMode(on) {
     const b = document.getElementById('btnSave');
@@ -469,6 +471,8 @@ const UI = {
     if (!this.canAct()) return;
     this.path = null; this.pathKey = null;
     this.hideTip('map');
+    // autoguardado: el final de este turno (lo de antes de que pase el turno, sin nada a medias)
+    if (!G.online) Saves.auto();
     await Game.endTurn();
   },
   bindKeys() {
@@ -646,7 +650,7 @@ const UI = {
     this.el.modals.appendChild(back);
     this.hideTip();
     const m = {
-      back, box, closable: opts.closable !== false,
+      back, box, closable: opts.closable !== false, keep: !!opts.keep,
       close: v => {
         if (!back.isConnected) return;
         back.remove();
@@ -659,11 +663,11 @@ const UI = {
     this.modalStack.push(m);
     return m;
   },
-  msg(title, html, buttons, closable) {
+  msg(title, html, buttons, closable, opts) {
     buttons = buttons || ['Aceptar'];
     return new Promise(res => {
       const m = this.modal(`<h2>${title}</h2><div class="msgBody">${html}</div><div class="btnRow">${buttons.map((b, i) => `<button data-i="${i}" class="${i === 0 ? 'primary' : ''}">${b}</button>`).join('')}</div>`,
-        { cls: 'small', closable: closable !== false, onClose: v => res(v === undefined ? buttons.length - 1 : v) });
+        { cls: 'small', closable: closable !== false, keep: !!(opts && opts.keep), onClose: v => res(v === undefined ? buttons.length - 1 : v) });
       m.box.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => m.close(+b.dataset.i); });
       const first = m.box.querySelector('button.primary');
       if (first) first.focus();
@@ -1084,7 +1088,7 @@ const UI = {
       this.feed(`Comienza la semana ${Math.floor((G.day - 1) / 7) + 1}: tus castillos tienen nuevas criaturas y la taberna, nuevos héroes.`);
     }
     if (!cs.length && hs.length) this.feed('¡No te queda ningún castillo! Conquista uno.');
-    if (G.online) await Online.myTurn(p); else Saves.auto();
+    if (G.online) await Online.myTurn(p); else if (Saves.fresh) Saves.auto();   // partida nueva: ya tiene su autoguardado
   },
   aiTurn(p) {
     this.path = null;
@@ -1106,7 +1110,8 @@ const UI = {
       setTimeout(go, 300);
     }
     setTimeout(async () => {
-      const r = await this.msg(title, body, ['Menú principal', 'Ver el mapa']);
+      // en línea, eliminado, la partida sigue: el aviso no se cierra con la siguiente jugada que llegue
+      const r = await this.msg(title, body, ['Menú principal', 'Ver el mapa'], true, { keep: true });
       if (r === 0) this.showMenu();
     }, 50);
   },
@@ -1167,7 +1172,7 @@ const UI = {
       if (Online.id) Online.detach();
       if (Room.id) Room.finishLocal();
     }
-    Saves.begin();
+    Saves.begin(true);
     this.showGame();
     R.prerender();
     const p = G.players[Game.viewer];

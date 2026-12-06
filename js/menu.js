@@ -39,9 +39,9 @@ Object.assign(UI, {
 
   /* ---------- Menú principal ---------- */
   showMenu() {
-    // al salir al menú: autoguardado; en línea, se sube lo pendiente y se desconecta
+    // al salir al menú, en línea, se sube lo pendiente y se desconecta. Una partida local no se autoguarda
+    // aquí (solo al pulsar «Fin de turno»), pero sigue en memoria: «Volver a la partida»
     if (Online.id) Online.leave();
-    else if (!this.inMenu && G && !G.over && !Game.aiTurn && !Game.busy) Saves.auto();
     if (Room.id) Room.leave();
     this.enterMenu('title');
     const canResume = G && !G.over && (!G.online || Online.lastJoin);
@@ -199,7 +199,7 @@ Object.assign(UI, {
       <li><b>Combate:</b> cada tropa actúa según su velocidad. Mueve, ataca (elige el lado del ataque con la posición del ratón), dispara, espera o defiéndete. Tu héroe puede lanzar un hechizo por ronda.</li>
       <li><b>Información en combate:</b> pasa el ratón sobre una tropa para ver su vida, velocidad y atributos; clic derecho la deja fija. Al apuntar a un enemigo verás el daño estimado; con la confirmación activada, el primer clic marca el objetivo y el segundo ataca.</li>
       <li><b>Victoria:</b> elimina a todos los rivales (sin castillos ni héroes).</li>
-      <li><b>Partidas guardadas:</b> «Guardar» pide un nombre (con un nombre que ya existe, se sobrescribe). Cada partida tiene además su propio autoguardado, que se pone al día durante el turno. Todas están en «Cargar partida»; con el servidor del juego, se guardan en él.</li>
+      <li><b>Partidas guardadas:</b> «Guardar» pide un nombre (con un nombre que ya existe, se sobrescribe). Cada partida tiene además su propio autoguardado, que se hace al pulsar «Fin de turno»: si algo sale mal durante el turno, al cargarlo vuelves al final del turno anterior. Todas están en «Cargar partida»; con el servidor del juego, se guardan en él.</li>
       <li><b>En línea:</b> con el juego abierto desde su servidor, «Nueva partida» y pon a cada amigo como «Invitado (en línea)». La partida existe desde ese momento y se guarda sola: su tarjeta tiene su invitación (un enlace) para copiarla o compartirla. Quien la abre elige su nombre y espera en la partida hasta que la empieces; si no estáis, la tenéis en «Cargar partida». Cada cual juega su turno desde su navegador; la partida espera a cada uno, durante días si hace falta.</li>
       <li><b>Atajos:</b> E fin de turno · N siguiente héroe · H ficha · B hechizos · C castillos · Esc borrar ruta · G rejilla · flechas, arrastrar o llevar el ratón al borde de la pantalla para desplazar el mapa · rueda del ratón o + y − para acercar o alejar.</li>
       </ul>`;

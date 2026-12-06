@@ -103,6 +103,7 @@ const Saves = {
   MAX_LOCAL_AUTO: 3,
   last: null,          // última partida autoguardada (texto), para no repetir
   force: false,        // el primer autoguardado tras cargar o empezar puede «retroceder» el de esa partida
+  fresh: false,        // partida recién empezada: se autoguarda ya, sin esperar al primer «Fin de turno»
   staleWarned: false,
 
   /* Ficha que acompaña a cada partida guardada (para los listados) */
@@ -118,7 +119,7 @@ const Saves = {
     return head.slice(0, -1) + ',"state":' + json + '}';
   },
   /* Partida nueva o cargada: el siguiente autoguardado manda */
-  begin() { this.last = null; this.force = true; this.staleWarned = false; },
+  begin(fresh) { this.last = null; this.force = true; this.staleWarned = false; this.fresh = !!fresh; },
 
   /* ---- copia local (localStorage) ---- */
   localIndex() {
@@ -191,10 +192,13 @@ const Saves = {
     if (Net.usable) return (await Net.req('POST', 'api/saves', this.body('manual', name, json))).save;
     return this.localPut('manual', name, json);
   },
-  /* Autoguardado de la partida en curso (uno por partida). Con keepalive, al cerrar la pestaña */
+  /* Autoguardado de la partida en curso, uno por partida: al pulsar «Fin de turno» (y al empezarla).
+     Guarda siempre el último final de turno, nunca lo que pasa a mitad de turno: si un combate sale mal,
+     cargarlo devuelve al final del turno anterior */
   async auto(opts) {
     opts = opts || {};
     if (!G || G.over || G.online || UI.inMenu || !G.gid) return;
+    this.fresh = false;
     const json = JSON.stringify(G);
     if (json === this.last) return;
     const force = this.force;
@@ -229,7 +233,7 @@ const Saves = {
     const inf = m.info || {};
     const where = m.src === 'server' ? '' : `<span class="tag" data-tip="Guardada en este navegador, no en el servidor">navegador</span>`;
     return `<div class="saveRow" data-i="${i}">
-      <span class="tag ${m.kind === 'auto' ? 'auto' : ''}">${m.kind === 'auto' ? 'Auto' : 'Guardada'}</span>${where}
+      <span class="tag ${m.kind === 'auto' ? 'auto' : ''}"${m.kind === 'auto' ? ' data-tip="Se guarda al pulsar «Fin de turno»: es el final de tu último turno"' : ''}>${m.kind === 'auto' ? 'Auto' : 'Guardada'}</span>${where}
       <div class="sMain"><b>${U.esc(m.name)}</b><div class="muted small">${U.esc(inf.date || '')}${inf.w ? ` · mapa ${inf.w}×${inf.h || inf.w}` : ''} · ${U.esc(this.whenText(m))}</div></div>
       <div class="sPls">${this.playersHtml(inf)}</div>
       <button class="mini primary" data-act="load">Cargar</button><button class="mini" data-act="del" data-tip="Borrar">✕</button></div>`;

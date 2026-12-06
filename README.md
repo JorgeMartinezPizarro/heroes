@@ -10,7 +10,7 @@ El menú principal es el de siempre: «Continuar» (la partida más reciente), �
 
 Con el servidor del juego (abajo) se añaden dos cosas:
 
-- **Partidas guardadas en el servidor.** «Guardar» pide un nombre; con un nombre que ya existe, se sobrescribe. Cada partida tiene además su propio autoguardado, que se pone al día durante el turno y al cerrar la pestaña. Una pestaña antigua no puede pisar el autoguardado de una partida más avanzada.
+- **Partidas guardadas en el servidor.** «Guardar» pide un nombre; con un nombre que ya existe, se sobrescribe. Cada partida tiene además su propio autoguardado, que se hace al pulsar «Fin de turno» (y al empezar la partida). Guarda siempre el último final de turno, nunca lo que pasa a mitad: si un combate sale mal, al cargarlo vuelves al final del turno anterior. Lo que hagas a mitad de un turno no se autoguarda. Una pestaña antigua no puede pisar el autoguardado de una partida más avanzada.
 - **Partidas en línea con amigos, por invitación.** Pulsa «Nueva partida»: la partida existe desde ese momento, con su identificador (`?partida=ID`), y se guarda sola en el servidor con todos sus ajustes. Escribe tu nombre y pon a cada amigo como «Invitado (en línea)». Su tarjeta muestra su invitación (un enlace), con «Copiar» y, en el móvil, «Compartir» (WhatsApp, correo...). Tu amigo no necesita tener el juego abierto: le basta con el enlace. Cuando estéis listos, «Empezar partida».
 - **Varias partidas a la vez.** Las partidas por empezar y las que están en marcha quedan en «Cargar partida», junto a las guardadas. Puedes cerrar el navegador con una partida a medio preparar y seguir con ella otro día. «Descartar partida» borra una que ya no quieres.
 

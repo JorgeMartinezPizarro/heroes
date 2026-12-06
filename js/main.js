@@ -12,14 +12,10 @@ window.addEventListener('DOMContentLoaded', () => {
       UI.msg('Partida en línea', `No se pudo entrar en la partida: ${U.esc(e.message)}`);
     });
   }
-  // autoguardado: cada 20 s durante el turno (si ha cambiado algo) y al ocultar o cerrar la pestaña
+  // en línea: al ocultar o cerrar la pestaña se sube lo pendiente del turno.
+  // (una partida local se autoguarda solo al pulsar «Fin de turno»: ver UI.endTurn)
   const quiet = () => G && !UI.inMenu && !Game.aiTurn && !Game.busy && !UI.combatOpen();
-  setInterval(() => { if (!Online.id && quiet() && UI.canAct()) Saves.auto(); }, 20000);
-  const flush = () => {
-    if (!quiet()) return;
-    if (Online.id) Online.push(true);
-    else Saves.auto({ keepalive: true });
-  };
+  const flush = () => { if (quiet() && Online.id) Online.push(true); };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); else Online.seen(); });
   // sala de una partida por empezar: sus ajustes, aunque falte medio segundo para guardarlos solos
   window.addEventListener('pagehide', () => { flush(); Online.pageHide(); if (Room.id) Room.flush(true); });
