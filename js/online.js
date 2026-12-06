@@ -30,9 +30,10 @@ const Online = {
   list() {
     try { const a = JSON.parse(localStorage.getItem('ryh_online') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
   },
-  /* Una entrada por partida y jugador: si en este navegador se abren dos enlaces de la misma partida, quedan los dos */
+  /* Una entrada por partida y jugador (su enlace): si en este navegador se abren dos enlaces de la misma partida,
+     quedan los dos. El enlace no cambia al empezar la partida, aunque cambie el número de jugador */
   remember(e) {
-    const same = x => x.id === e.id && x.seat === e.seat;
+    const same = x => x.id === e.id && (e.token && x.token ? x.token === e.token : x.seat === e.seat);
     const all = this.list(), prev = all.find(same);
     const list = [Object.assign({}, prev, e, { when: Date.now() })].concat(all.filter(x => !same(x))).slice(0, 30);
     try { localStorage.setItem('ryh_online', JSON.stringify(list)); } catch (er) { /* ignorar */ }
@@ -59,64 +60,7 @@ const Online = {
     try { await navigator.share({ title: 'Reinos y Héroes', text, url }); return true; } catch (e) { return e && e.name === 'AbortError'; }
   },
 
-  /* ---------- Invitaciones desde el menú, antes de crear la partida ----------
-     Al poner a un jugador como «Invitado», su tarjeta ya tiene el enlace: la partida queda reservada con un
-     identificador y un código por tarjeta, que el servidor respeta al crearla. Así se puede mandar la invitación
-     ya (a quien no tiene el juego abierto): si la abre antes de que empiece, elige su nombre y espera. */
-  rand(n) {
-    const b = new Uint8Array(n);
-    crypto.getRandomValues(b);
-    return b;
-  },
-  draft() {
-    let d = null;
-    try { d = JSON.parse(localStorage.getItem('ryh_draft') || 'null'); } catch (e) { /* nada */ }
-    // sin usar en dos días, se empieza otra: un enlace viejo no debe colarse en una partida nueva
-    if (!d || !/^[a-z0-9]{10}$/.test(d.id) || typeof d.toks !== 'object' || !(Date.now() - d.at < 2 * 864e5)) {
-      const A = 'abcdefghijklmnopqrstuvwxyz0123456789';
-      d = { id: Array.from(this.rand(10), x => A[x % 36]).join(''), toks: {}, at: Date.now(), host: null };
-      this.saveDraft(d);
-    }
-    return d;
-  },
-  saveDraft(d) { d.at = Date.now(); try { localStorage.setItem('ryh_draft', JSON.stringify(d)); } catch (e) { /* ignorar */ } },
-  /* Código de la invitación de una tarjeta del menú (se conserva al cambiarla y volverla a poner) */
-  draftToken(card) {
-    const d = this.draft();
-    if (!d.toks[card]) {
-      d.toks[card] = btoa(String.fromCharCode(...this.rand(18))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      this.saveDraft(d);
-    }
-    return d.toks[card];
-  },
-  draftLink(card) { return this.url(this.draft().id, this.draftToken(card)); },
-  /* El servidor apunta la reserva (y quién invita): quien abra el enlace antes de tiempo sabrá que tiene que esperar */
-  async reserve(host, ask) {
-    const d = this.draft();
-    if (d.host === host) return;
-    if (Net.locked && !(ask && (await Net.askKey()))) return;
-    await Net.req('POST', 'api/reserve', { id: d.id, host });
-    d.host = host;
-    this.saveDraft(d);
-  },
-  clearDraft() { try { localStorage.removeItem('ryh_draft'); } catch (e) { /* ignorar */ } },
-
-  /* ---------- Crear, entrar y salir ---------- */
-  /* inv: { id, tokens: {jugador: código} } con las invitaciones ya enviadas desde el menú */
-  async create(inv) {
-    G.online = true;
-    const host = Game.viewer;
-    const seats = G.players.filter(p => p.type === 'human').map(p => p.idx);
-    const title = `Partida de ${G.players[host].name} · ${G.w}×${G.h}`;
-    const head = JSON.stringify(Object.assign({ title, seats, host }, inv ? { id: inv.id, tokens: inv.tokens } : {}));
-    const r = await Net.req('POST', 'api/games', head.slice(0, -1) + ',"state":' + JSON.stringify(G) + '}');
-    if (inv) this.clearDraft();
-    const links = {};
-    for (const s of seats) links[s] = this.url(r.id, r.tokens[s]);
-    this.attach(r.id, r.tokens[host], r.meta);
-    this.links = links;
-    this.remember({ id: r.id, token: r.tokens[host], seat: host, name: G.players[host].name, title, links, host: true });
-  },
+  /* ---------- Entrar y salir ---------- */
   /* Aceptar con un nombre: devuelve la ficha de la partida ya aceptada */
   async claim(id, tok, name) {
     try {
@@ -130,24 +74,15 @@ const Online = {
   /* Entra con un enlace personal (o con el que este navegador recuerda). Si es una invitación sin aceptar,
      lo primero es elegir el nombre; sin él no se entra (queda en el menú, para aceptarla más tarde) */
   async join(id, tok) {
-    const get = () => Net.req('GET', `api/games/${encodeURIComponent(id)}?t=${encodeURIComponent(tok)}`);
-    let r = await get(), early = null;
-    if (r.pending) {
-      // invitación enviada antes de crear la partida: el nombre ya, y a esperar a que empiece
-      early = await this.waitStart(id, tok, r.host);
-      if (!early) return this.backToMenu();
-      r = await get();
-      if (r.pending) throw new Error('La partida aún no ha empezado.');
-    }
-    this.forget(id, -1);
-    const known = this.list().find(x => x.id === id && x.token === tok);
+    const r = await Net.req('GET', `api/games/${encodeURIComponent(id)}?t=${encodeURIComponent(tok)}`);
+    // aún sin empezar: a la sala (quien la creó, a prepararla; un invitado, a aceptar y esperar)
+    if (r.room) return Room.enter(id, tok, r.meta);
+    const known = this.list().find(x => x.id === id && x.token === tok && !x.room);
     const mine = r.meta.seats.find(s => s.idx === r.meta.seat);
-    this.remember({ id, token: tok, seat: r.meta.seat, name: mine ? mine.name : (r.state.players[r.meta.seat] || {}).name, title: r.meta.title });
+    this.remember({ id, token: tok, seat: r.meta.seat, name: mine ? mine.name : (r.state.players[r.meta.seat] || {}).name, title: r.meta.title, room: false });
     let accepted = false;
     if (mine && mine.name === null) {
-      let meta = null, err = '';
-      if (early) { try { meta = await this.claim(id, tok, early); } catch (e) { err = e.message; } }
-      if (!meta) meta = await this.accept(id, tok, r.meta, r.state, err);
+      const meta = await this.accept(id, tok, this.inviteInfo(r.meta, r.state));
       if (!meta) return this.backToMenu();
       r.meta = meta; accepted = true;
       this.remember({ id, token: tok, seat: meta.seat, name: (meta.seats.find(s => s.idx === meta.seat) || {}).name });
@@ -165,48 +100,24 @@ const Online = {
     if (this.id === id) await this.resume();
   },
   backToMenu() {
-    if (!this.id) { try { history.replaceState(null, '', location.pathname); } catch (e) { /* file:// */ } }
-    if (UI.inMenu) this.menuList(document.getElementById('mOnline'));
+    if (!this.id && !Room.id) { try { history.replaceState(null, '', location.pathname); } catch (e) { /* file:// */ } }
+    // el menú, al día: la invitación queda en «Cargar partida» (y su aviso, en el menú principal)
+    if (UI.inMenu && UI.menuScreen === 'title') UI.menuNet();
+    else if (UI.inMenu) this.menuList(document.getElementById('mOnline'));
   },
-  /* La partida aún no existe: se pide el nombre y se espera a que quien invita la cree. Devuelve el nombre, o null */
-  waitStart(id, tok, host) {
-    this.remember({ id, token: tok, seat: -1, name: null, title: host ? `Partida de ${host}` : 'Invitación', early: true });
-    return new Promise(res => {
-      let poll = null;
-      const m = UI.modal(`<h2>Invitación</h2><div class="msgBody">
-        <div class="center">${host ? `<b>${U.esc(host)}</b> te invita` : 'Te invitan'} a una partida de Reinos y Héroes.</div>
-        <div class="pRow center"><label for="invName">¿Cómo te llamas?</label><input id="invName" maxlength="16" autocomplete="off" spellcheck="false" value="${U.esc(UI.prefs.myName || '')}"></div>
-        <div class="small muted" id="invWait">La partida aún no ha empezado: en cuanto ${host ? U.esc(host) : 'quien te invita'} la cree, entrarás con tu nombre. Puedes cerrar esta página: la invitación queda en el menú («Partidas en línea») y tu enlace seguirá valiendo.</div>
-        <div class="small errTxt" id="invErr"></div></div>
-        <div class="btnRow"><button class="primary" data-i="ok">Esperar a que empiece</button><button data-i="no">Ahora no</button></div>`,
-      { cls: 'small invModal', onClose: v => { clearTimeout(poll); res(v || null); } });
-      const inp = m.box.querySelector('#invName'), err = m.box.querySelector('#invErr'), ok = m.box.querySelector('[data-i=ok]');
-      const check = async name => {
-        try {
-          const s = await Net.req('GET', `api/reserve/${encodeURIComponent(id)}`);
-          if (s.started) return m.close(name);
-          if (!s.pending) { err.textContent = 'Esta invitación ya no vale: la partida no llegó a crearse.'; ok.textContent = 'Esperar a que empiece'; ok.disabled = false; return; }
-        } catch (e) { /* sin conexión: se sigue esperando */ }
-        poll = setTimeout(() => check(name), 4000);
-      };
-      const go = () => {
-        const name = U.cleanName(inp.value);
-        inp.value = name;
-        if (!name) { err.textContent = 'Escribe tu nombre: letras, números, espacios y . _ - (hasta 16).'; inp.focus(); return; }
-        if (name !== UI.prefs.myName) { UI.prefs.myName = name; UI.savePrefs(); }
-        err.textContent = '';
-        ok.disabled = true; ok.textContent = 'Esperando a que empiece…';
-        clearTimeout(poll);
-        check(name);
-      };
-      ok.onclick = go;
-      inp.onkeydown = e => { if (e.key === 'Enter') go(); };
-      m.box.querySelector('[data-i=no]').onclick = () => m.close(null);
-      setTimeout(() => { inp.focus(); inp.select(); }, 0);
-    });
+  /* Lo que ve quien abre una invitación de una partida ya empezada */
+  inviteInfo(meta, state) {
+    const p = state.players[meta.seat] || {}, hostSeat = meta.seats.find(s => s.idx === meta.host);
+    const hostName = hostSeat && hostSeat.name ? hostSeat.name : meta.host != null && state.players[meta.host] ? state.players[meta.host].name : '';
+    const others = state.players.filter(x => x.idx !== meta.seat).map(x => {
+      const s = meta.seats.find(y => y.idx === x.idx);
+      const who = s ? (s.name === null ? '<i>invitación pendiente</i>' : U.esc(s.name)) : `IA (${U.esc(x.name)})`;
+      return `<span class="pdot" style="background:${x.color}"></span>${who}`;
+    }).join(' · ');
+    return { hostName, color: p.color, colorName: (D.PLAYER_COLORS[meta.seat] || {}).name || '', facName: D.FACTIONS[p.fac] ? D.FACTIONS[p.fac].name : '', map: `${state.w}×${state.h}`, others, started: true };
   },
   rules() {
-    return `<li>Este navegador recuerda la partida: la tienes en el menú, en «Partidas en línea». Desde otro dispositivo, abre otra vez tu enlace.</li>
+    return `<li>Este navegador recuerda la partida: la tienes en el menú, en «Cargar partida». Desde otro dispositivo, abre otra vez tu enlace.</li>
       <li>Nada se juega por ti: tus turnos te esperan, y contra ti solo se combate cuando tienes la partida abierta.</li>
       <li>La partida se guarda sola en el servidor: se puede dejar y seguir otro día.</li>`;
   },
@@ -215,24 +126,18 @@ const Online = {
     return UI.msg('Partida en línea', `<div class="center"><span class="pdot big" style="background:${p.color}"></span> Entras como <b>${U.esc(p.name)}</b> (${D.PLAYER_COLORS[p.idx].name})${host ? `, invitado por <b>${U.esc(host.name)}</b>` : ''}.</div>
       <ul class="news"><li>Tu enlace es personal: siempre entra como ${U.esc(p.name)}, desde cualquier navegador. No lo compartas.</li>${this.rules()}</ul>`);
   },
-  /* Aceptar una invitación: lo primero, el nombre. Devuelve la ficha de la partida ya aceptada, o null */
-  accept(id, tok, meta, state, error) {
-    const p = state.players[meta.seat] || {}, hostSeat = meta.seats.find(s => s.idx === meta.host);
-    const hostName = hostSeat && hostSeat.name ? hostSeat.name : meta.host != null && state.players[meta.host] ? state.players[meta.host].name : '';
-    const others = state.players.filter(x => x.idx !== meta.seat).map(x => {
-      const s = meta.seats.find(y => y.idx === x.idx);
-      const who = s ? (s.name === null ? '<i>invitación pendiente</i>' : U.esc(s.name)) : `IA (${U.esc(x.name)})`;
-      return `<span class="pdot" style="background:${x.color}"></span>${who}`;
-    }).join(' · ');
+  /* Aceptar una invitación: lo primero, el nombre. d: lo que se sabe de la partida (inviteInfo o Room.inviteInfo).
+     Devuelve la ficha de la partida ya aceptada, o null */
+  accept(id, tok, d, error) {
     return new Promise(res => {
       const m = UI.modal(`<h2>Invitación</h2><div class="msgBody">
-        <div class="center">${hostName ? `<b>${U.esc(hostName)}</b> te invita` : 'Te invitan'} a una partida de Reinos y Héroes.</div>
-        <div class="center">Jugarás con <span class="pdot big" style="background:${p.color}"></span><b>${(D.PLAYER_COLORS[meta.seat] || {}).name || ''}</b> · ${D.FACTIONS[p.fac] ? D.FACTIONS[p.fac].name : ''} · mapa ${state.w}×${state.h}</div>
-        <div class="center small muted">Con ${others}</div>
+        <div class="center">${d.hostName ? `<b>${U.esc(d.hostName)}</b> te invita` : 'Te invitan'} a una partida de Reinos y Héroes.</div>
+        <div class="center">Jugarás con <span class="pdot big" style="background:${d.color}"></span><b>${U.esc(d.colorName)}</b>${d.facName ? ' · ' + U.esc(d.facName) : ''} · mapa ${d.map}</div>
+        <div class="center small muted">Con ${d.others}</div>
         <div class="pRow center"><label for="invName">¿Cómo te llamas?</label><input id="invName" maxlength="16" autocomplete="off" spellcheck="false" value="${U.esc(UI.prefs.myName || '')}"></div>
-        <div class="small muted">Tu nombre queda fijo en esta partida, y este enlace entrará siempre como tú.</div>
+        <div class="small muted">Tu nombre queda fijo en esta partida, y este enlace entrará siempre como tú.${d.started ? '' : ' La partida aún no ha empezado: esperarás en ella a que empiece.'}</div>
         <div class="small errTxt" id="invErr">${U.esc(error || '')}</div></div>
-        <div class="btnRow"><button class="primary" data-i="ok">Entrar en la partida</button><button data-i="no">Ahora no</button></div>`,
+        <div class="btnRow"><button class="primary" data-i="ok">${d.started ? 'Entrar en la partida' : 'Aceptar la invitación'}</button><button data-i="no">Ahora no</button></div>`,
       { cls: 'small invModal', onClose: v => res(v || null) });
       const inp = m.box.querySelector('#invName'), err = m.box.querySelector('#invErr'), ok = m.box.querySelector('[data-i=ok]');
       const go = async () => {
@@ -264,7 +169,7 @@ const Online = {
     let pick = mine[0];
     if (mine.length > 1) {
       const i = await UI.msg('Partida en línea', 'Este navegador tiene varios jugadores de esta partida. ¿Con cuál entras?',
-        mine.map(e => e.name ? `Como ${U.esc(e.name)}` : `Invitación de ${D.PLAYER_COLORS[e.seat].name}`).concat('Cancelar'));
+        mine.map(e => e.name ? `Como ${U.esc(e.name)}` : e.host ? 'La que creaste' : `Invitación de ${(D.PLAYER_COLORS[e.seat] || {}).name || 'un jugador'}`).concat('Cancelar'));
       if (!(i < mine.length)) { try { history.replaceState(null, '', location.pathname); } catch (e) { /* file:// */ } return; }
       pick = mine[i];
     }
@@ -582,7 +487,7 @@ const Online = {
   async saveNow() {
     if (this.actor === this.seat && G && G.cur === this.seat && !Game.busy && !Game.aiTurn) await this.push();
     await UI.msg('Partida en línea', this.status === 'ok'
-      ? 'La partida está guardada en el servidor: se guarda sola con cada cambio.<br>Podéis dejarla y seguirla otro día: está en el menú, en «Partidas en línea» (y cada jugador vuelve también con su enlace).'
+      ? 'La partida está guardada en el servidor: se guarda sola con cada cambio.<br>Podéis dejarla y seguirla otro día: está en el menú, en «Cargar partida» (y cada jugador vuelve también con su enlace).'
       : 'Ahora mismo no hay conexión con el servidor: la partida se guardará en cuanto vuelva.');
   },
   /* Jugadores e invitaciones de la partida en curso */
@@ -638,7 +543,7 @@ const Online = {
         ${link ? `<div class="muted small" data-lbl>${lbl}</div><div class="pRow"><input readonly class="wide" value="${U.esc(link)}" data-link="${p.idx}"><button class="mini" data-copy="${p.idx}">Copiar</button>${share && !me ? `<button class="mini primary" data-share="${p.idx}">Compartir</button>` : ''}</div>` : ''}</div>`;
     }).join('');
     const intro = o.first
-      ? 'La partida ya está en marcha. Si aún no has enviado alguna invitación, hazlo ahora: cópiala o compártela (WhatsApp, correo...). Quien la abra elige su nombre y queda como ese jugador para toda la partida. Estas invitaciones quedan guardadas en este navegador: las tienes en el menú, en «Partidas en línea».'
+      ? 'La partida ya está en marcha, pero hay invitaciones sin aceptar. Si aún no has enviado alguna, hazlo ahora: cópiala o compártela (WhatsApp, correo...). Quien la abra elige su nombre y entra como ese jugador para toda la partida. Las tienes también en el menú, en «Cargar partida», y pulsando «En línea», arriba.'
       : o.links ? 'Jugadores de la partida y sus invitaciones.' : 'Jugadores de la partida.';
     return new Promise(res => {
       const m = UI.modal(`<h2>${o.title ? U.esc(o.title) : 'Partida en línea'}</h2><div class="msgBody"${o.here ? ' data-inv-here' : ''}><div class="small">${intro}</div>${rows}
@@ -662,27 +567,34 @@ const Online = {
       m.box.querySelectorAll('input[data-link]').forEach(inp => { inp.onclick = () => inp.select(); });
     });
   },
-  /* Lista del menú principal: partidas en línea de este navegador (creadas, aceptadas o por aceptar) y a quién le toca */
+  /* Lista de «Cargar partida»: partidas en línea de este navegador (por empezar, en marcha, invitaciones) y a quién le toca */
   menuList(box) {
     if (!box) return;
     const list = this.list();
-    if (!Net.server) { box.innerHTML = ''; return; }
+    if (!Net.server) { box.innerHTML = '<div class="muted small">Sin servidor no hay partidas en línea: abre el juego desde su servidor para invitar a tus amigos.</div>'; return; }
     if (!list.length) {
-      box.innerHTML = `<h3>Partidas en línea</h3><div class="muted small">Aquí aparecerán las partidas en línea que crees (con sus invitaciones) y las invitaciones que abras. Para invitar a alguien, pon a un jugador como «Invitado (en línea)».</div>`;
+      box.innerHTML = `<div class="muted small">Aquí aparecerán las partidas en línea que crees (con sus invitaciones), también las que aún no has empezado, y las invitaciones que abras. Para invitar a alguien: «Nueva partida» y pon a un jugador como «Invitado (en línea)».</div>`;
       return;
     }
-    const who = e => e.name ? `como <strong>${U.esc(e.name)}</strong>`
-      : e.seat < 0 ? '<strong class="turnTxt">Invitación</strong>'
-        : `<strong class="turnTxt">Invitación sin aceptar</strong> (${(D.PLAYER_COLORS[e.seat] || {}).name || '?'})`;
-    box.innerHTML = `<h3>Partidas en línea</h3>` + list.map((e, i) => `<div class="saveRow" data-i="${i}">
-      <div class="sMain"><b>${U.esc(e.title || e.id)}</b><div class="small" data-who>${who(e)}</div><div class="muted small" data-st>Consultando…</div></div><div class="sPls" data-pl></div>
-      ${e.links ? `<button class="mini" data-act="inv" data-tip="Invitaciones de la partida, para copiarlas o compartirlas">Invitaciones</button>` : ''}
-      <button class="mini primary" data-act="go">${e.name ? 'Entrar' : 'Aceptar'}</button><button class="mini" data-act="forget" data-tip="Quitar de esta lista (la partida sigue en el servidor y el enlace sigue valiendo)">✕</button></div>`).join('');
-    box.onclick = e => {
+    const who = e => e.name ? `como <strong>${U.esc(e.name)}</strong>` : e.host ? 'la creaste tú' : '<strong class="turnTxt">Invitación sin aceptar</strong>';
+    box.innerHTML = list.map((e, i) => `<div class="saveRow" data-i="${i}">
+      ${e.room ? '<span class="tag room">Por empezar</span>' : ''}
+      <div class="sMain"><b data-ti>${U.esc(e.title || e.id)}</b><div class="small" data-who>${who(e)}</div><div class="muted small" data-st>Consultando…</div></div><div class="sPls" data-pl></div>
+      ${e.links && !e.room ? `<button class="mini" data-act="inv" data-tip="Invitaciones de la partida, para copiarlas o compartirlas">Invitaciones</button>` : ''}
+      <button class="mini primary" data-act="go">${e.room && e.host ? 'Abrir' : e.name || e.host ? 'Entrar' : 'Aceptar'}</button><button class="mini" data-act="forget" data-tip="${e.room && e.host ? 'Descartar esta partida sin empezar' : 'Quitar de esta lista (la partida sigue en el servidor y el enlace sigue valiendo)'}">✕</button></div>`).join('');
+    box.onclick = async e => {
       const b = e.target.closest('[data-act]'), row = e.target.closest('[data-i]');
       if (!b || !row) return;
       const it = list[+row.dataset.i];
-      if (b.dataset.act === 'forget') { this.forget(it.id, it.seat); this.menuList(box); return; }
+      if (b.dataset.act === 'forget') {
+        if (it.room && it.host) {
+          if (await UI.msg('Descartar partida', `¿Descartar <b>${U.esc(it.title || it.id)}</b>? Aún no ha empezado: se borra del servidor y sus invitaciones dejan de valer.`, ['Descartar', 'Cancelar']) !== 0) return;
+          try { await Room.discardId(it.id, it.token); } catch (er) { if (er.status !== 404) return UI.msg('Partida en línea', U.esc(er.message)); }
+        }
+        this.forget(it.id, it.seat);
+        this.menuList(box);
+        return;
+      }
       if (b.dataset.act === 'inv') { this.invitesFor(it).catch(er => UI.msg('Partida en línea', U.esc(er.message))); return; }
       b.disabled = true;
       this.join(it.id, it.token).then(() => { b.disabled = false; }, er => { b.disabled = false; UI.msg('Partida en línea', `No se pudo entrar: ${U.esc(er.message)}`); });
@@ -690,18 +602,14 @@ const Online = {
     list.forEach(async (it, i) => {
       const row = box.querySelector(`[data-i="${i}"]`);
       try {
-        // invitación abierta antes de que empezara la partida
-        if (it.seat < 0) {
-          const s = await Net.req('GET', `api/reserve/${encodeURIComponent(it.id)}`);
-          row.querySelector('[data-st]').textContent = s.started ? 'Ya ha empezado: «Aceptar» para entrar.'
-            : s.pending ? 'Aún no ha empezado: «Aceptar» para elegir tu nombre y esperarla.' : 'Ya no existe en el servidor.';
-          return;
-        }
         const { meta } = await Net.req('GET', `api/games/${encodeURIComponent(it.id)}/info?t=${encodeURIComponent(it.token)}`);
+        if (meta.title && meta.title !== it.title) { row.querySelector('[data-ti]').textContent = meta.title; this.touch(it.id, it.seat, { title: meta.title }); }
+        if (meta.lobby) return this.roomRow(it, meta, row);
+        if (it.room) { this.touch(it.id, it.seat, { room: false, seat: meta.seat }); row.querySelector('.tag.room') && row.querySelector('.tag.room').remove(); }
         const me = meta.players[meta.seat], cur = meta.players[meta.cur];
         const seat = meta.seats.find(s => s.idx === meta.seat), pend = !!seat && seat.name === null;
         // nombres al día (un invitado puede haber aceptado desde que se guardó la entrada)
-        for (const s of meta.seats) if (typeof s.name === 'string' && meta.players[s.idx]) meta.players[s.idx].name = s.name;
+        for (const s of meta.seats) if (typeof s.name === 'string' && s.name && meta.players[s.idx]) meta.players[s.idx].name = s.name;
         if (!pend && me) {
           row.querySelector('[data-who]').innerHTML = `como <span class="pdot" style="background:${me.color}"></span><strong>${U.esc(me.name)}</strong>`;
           if (it.name !== me.name) this.touch(it.id, it.seat, { name: me.name });
@@ -719,8 +627,24 @@ const Online = {
         row.querySelector('[data-st]').innerHTML = `${st} · día ${meta.day} · ${U.esc(Saves.whenText({ when: meta.updated }))}`;
         row.querySelector('[data-pl]').innerHTML = Saves.playersHtml({ players: meta.players, viewer: meta.seat });
       } catch (er) {
-        row.querySelector('[data-st]').textContent = er.status === 404 ? 'Ya no existe en el servidor.' : er.message;
+        row.querySelector('[data-st]').textContent = er.status === 404 ? (it.room ? 'Se descartó antes de empezar.' : 'Ya no existe en el servidor.')
+          : er.status === 403 ? 'Este enlace ya no vale: te quitaron de la partida.' : er.message;
       }
     });
+  },
+  /* Fila de una partida que aún no ha empezado */
+  roomRow(it, meta, row) {
+    const ps = Room.players(meta.setup, meta.seats);
+    const mine = meta.seats.find(s => s.idx === meta.seat) || {};
+    const friends = meta.seats.filter(s => !s.host), ok = friends.filter(s => s.name).length;
+    const host = meta.seats.find(s => s.host) || {};
+    let st;
+    if (mine.host) st = !friends.length ? 'Sin invitados: lista para empezar' : ok === friends.length ? '<strong class="okTxt">Todos han aceptado: lista para empezar</strong>' : `${ok} de ${friends.length} ${friends.length === 1 ? 'invitado ha aceptado' : 'invitados han aceptado'}`;
+    else if (mine.name === null) st = `Te invita ${U.esc(host.name || '')}: acéptala y espera a que empiece`;
+    else st = `Esperando a que ${U.esc(host.name || 'quien la creó')} la empiece`;
+    if (!mine.host && mine.name && it.name !== mine.name) this.touch(it.id, it.seat, { name: mine.name });
+    if (!mine.host && mine.name) row.querySelector('[data-who]').innerHTML = `como <strong>${U.esc(mine.name)}</strong>`;
+    row.querySelector('[data-st]').innerHTML = `${st} · mapa ${meta.setup.size}×${meta.setup.size} · ${U.esc(Saves.whenText({ when: meta.updated }))}`;
+    row.querySelector('[data-pl]').innerHTML = Saves.playersHtml({ players: ps.map(p => ({ name: p.name || 'Invitación', color: p.color, fac: p.fac, type: p.type === 'ai' ? 'ai' : 'human' })), viewer: (ps.find(p => p.slot === meta.seat) || {}).idx });
   },
 };

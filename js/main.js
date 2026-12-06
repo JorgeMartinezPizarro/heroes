@@ -21,6 +21,7 @@ window.addEventListener('DOMContentLoaded', () => {
     else Saves.auto({ keepalive: true });
   };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); else Online.seen(); });
-  window.addEventListener('pagehide', () => { flush(); Online.pageHide(); });
+  // sala de una partida por empezar: sus ajustes, aunque falte medio segundo para guardarlos solos
+  window.addEventListener('pagehide', () => { flush(); Online.pageHide(); if (Room.id) Room.flush(true); });
   window.addEventListener('pageshow', e => { if (e.persisted) Online.pageShow(); });
 });

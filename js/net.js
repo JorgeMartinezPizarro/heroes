@@ -234,12 +234,20 @@ const Saves = {
       <div class="sPls">${this.playersHtml(inf)}</div>
       <button class="mini primary" data-act="load">Cargar</button><button class="mini" data-act="del" data-tip="Borrar">✕</button></div>`;
   },
-  /* Lista de partidas guardadas. inGame: avisa de que se deja la partida actual */
-  async dialog(inGame) {
-    const m = UI.modal(`<h2>Partidas guardadas</h2><div class="msgBody"><div id="svWhere" class="muted small"></div><div id="svList" class="saveList"><div class="muted">Cargando…</div></div>
-      <details class="svCode"><summary>Usar estas partidas en otro navegador</summary><div id="svCodeBox"></div></details></div>
+  /* Lista de partidas guardadas, en una ventana. inGame: avisa de que se deja la partida actual */
+  dialog(inGame) {
+    const m = UI.modal(`<h2>Partidas guardadas</h2><div class="msgBody">${this.listHtml()}</div>
       <div class="btnRow"><button data-i="close">Cerrar</button></div>`, { cls: 'wide savesModal' });
     m.box.querySelector('[data-i=close]').onclick = () => m.close();
+    this.mount(m.box, inGame, () => m.close());
+  },
+  listHtml() {
+    return `<div id="svWhere" class="muted small"></div><div id="svList" class="saveList"><div class="muted">Cargando…</div></div>
+      <details class="svCode"><summary>Usar estas partidas en otro navegador</summary><div id="svCodeBox"></div></details>`;
+  },
+  /* La lista dentro de root (una ventana o la pantalla «Cargar partida»). done: se llama al cargar una */
+  mount(root, inGame, done) {
+    const m = { box: root, close: () => { if (done) done(); } };
     const render = async () => {
       if (Net.server && Net.locked) {
         m.box.querySelector('#svWhere').innerHTML = `El servidor pide una clave para ver sus partidas guardadas. <button class="mini" id="svKey">Introducir la clave</button>`;

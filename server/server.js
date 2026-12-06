@@ -9,11 +9,13 @@
      ACCESS_KEY     clave opcional. Si se define, guardar partidas y crear partidas en línea la piden.
                     Los enlaces de invitación funcionan sin ella: llevan su propio código secreto.
      GAME_TTL_DAYS  días sin actividad tras los que se borra una partida en línea (120)
+     ROOM_TTL_DAYS  días sin tocar tras los que se borra una partida que nunca llegó a empezar (30)
 
    Datos:
      DATA_DIR/saves/<navegador>/<id>.json   ficha de la partida guardada
      DATA_DIR/saves/<navegador>/<id>.gz     estado del juego comprimido
      DATA_DIR/games/<id>/meta.json          partida en línea: asientos, versión y a quién le toca
+                                            (o, si aún no ha empezado, lobby: true con sus ajustes e invitaciones)
      DATA_DIR/games/<id>/state.gz           estado del juego comprimido */
 const http = require('http');
 const fs = require('fs');
@@ -246,51 +248,22 @@ async function deleteSave(req, res, id) {
 /* ---------- Partidas en línea ---------- */
 const gameDir = id => path.join(DATA, 'games', id);
 const GAME_ID = /^[a-z0-9]{8,32}$/;
-/* Partida reservada: el anfitrión ya ha mandado invitaciones desde el menú, pero aún no la ha creado */
-const reservedFile = id => path.join(DATA, 'reserved', id + '.json');
-const MAX_RESERVED = 1000, RESERVE_DAYS = 14;
 async function gameMeta(id) {
   if (!GAME_ID.test(id)) fail(404, 'Partida no encontrada.');
   const m = await readJson(path.join(gameDir(id), 'meta.json'));
-  if (!m) {
-    const r = await readJson(reservedFile(id));
-    if (r) fail(404, 'La partida aún no ha empezado: quien te invitó la está preparando.', { code: 'pending', host: r.host || '' });
-    fail(404, 'Partida no encontrada: puede que se haya borrado.');
-  }
+  if (!m) fail(404, 'Partida no encontrada: puede que se haya borrado.');
   return m;
 }
-/* ¿Ha empezado ya una partida reservada? (para quien espera con su invitación) */
-async function reserveStatus(req, res, id) {
-  if (!GAME_ID.test(id)) fail(404, 'Partida no encontrada.');
-  if (await readJson(path.join(gameDir(id), 'meta.json'))) return json(req, res, 200, { started: true });
-  const r = await readJson(reservedFile(id));
-  return json(req, res, 200, { started: false, pending: !!r, host: r ? r.host || '' : '' });
+async function countGames() {
+  try { return (await fsp.readdir(path.join(DATA, 'games'))).length; } catch (e) { return 0; }
 }
-/* Reservar el identificador de una partida (y decir quién invita) para que sus enlaces valgan desde ya */
-async function reserveGame(req, res) {
-  needAuth(req);
-  const cid = clientId(req), b = await readJsonBody(req);
-  const id = String((b && b.id) || '');
-  if (!GAME_ID.test(id)) fail(400, 'Identificador de partida no válido.');
-  return withLock('game:' + id, async () => {
-    if (await readJson(path.join(gameDir(id), 'meta.json'))) fail(409, 'Esa partida ya existe.', { code: 'exists' });
-    const prev = await readJson(reservedFile(id));
-    if (prev && prev.cid !== cid) fail(409, 'Ese identificador de partida es de otro navegador.', { code: 'taken' });
-    if (!prev) {
-      let n = 0;
-      try { n = (await fsp.readdir(path.join(DATA, 'reserved'))).length; } catch (e) { /* vacío */ }
-      if (n >= MAX_RESERVED) fail(503, 'El servidor tiene demasiadas partidas a medio preparar.');
-    }
-    await fsp.mkdir(path.join(DATA, 'reserved'), { recursive: true });
-    await writeAtomic(reservedFile(id), JSON.stringify({ id, cid, host: cleanName(b.host), at: Date.now() }));
-    return json(req, res, 200, { ok: true });
-  });
-}
-function seatOf(meta, tok) {
+/* El asiento de un enlace personal (por su código secreto) */
+function seatByTok(meta, tok) {
   const s = tok && meta.seats.find(x => safeEq(x.token, tok));
   if (!s) fail(403, 'Este enlace no es válido para esta partida.');
-  return s.idx;
+  return s;
 }
+const seatOf = (meta, tok) => seatByTok(meta, tok).idx;
 /* Lo que se guarda en la ficha de la partida (para listados y para decidir a quién le toca) */
 function summary(st) {
   return {
@@ -310,18 +283,28 @@ function sameIdentity(m, st) {
 function fixNames(m, st) {
   let changed = false;
   for (const s of m.seats) {
-    if (typeof s.name === 'string' && st.players[s.idx].name !== s.name) { st.players[s.idx].name = s.name; changed = true; }
+    if (typeof s.name === 'string' && s.name && st.players[s.idx].name !== s.name) { st.players[s.idx].name = s.name; changed = true; }
   }
   return changed;
 }
-/* Invitación sin aceptar: el asiento aún no tiene nombre */
-const pending = s => s.name === null;
+/* Invitación sin aceptar: el asiento aún no tiene nombre (el anfitrión no cuenta: puede no haberlo escrito aún) */
+const pending = s => s.name === null && !s.host;
 function validState(st) {
   return st && typeof st === 'object' && Array.isArray(st.players) && st.players.length >= 2 && st.players.length <= 8
     && Number.isInteger(st.cur) && st.cur >= 0 && st.cur < st.players.length;
 }
 function publicMeta(m, seat) {
   const on = online(m.id);
+  if (m.lobby) {
+    const me = m.seats.find(s => s.idx === seat);
+    const out = {
+      id: m.id, title: m.title, created: m.created, updated: m.updated, version: m.version, seat, host: m.host, lobby: true,
+      setup: m.setup, seats: m.seats.map(s => ({ idx: s.idx, name: s.name, online: on.has(s.idx), host: !!s.host })),
+    };
+    // quien la creó ve las invitaciones (sus enlaces), para mandarlas
+    if (me && me.host) { out.tokens = {}; for (const s of m.seats) if (!s.host) out.tokens[s.idx] = s.token; }
+    return out;
+  }
   return {
     id: m.id, title: m.title, created: m.created, updated: m.updated, version: m.version, actor: m.actor, seat,
     cur: m.cur, day: m.day, turnNo: m.turnNo, phase: m.phase, over: m.over, w: m.w, h: m.h, players: m.players,
@@ -334,6 +317,7 @@ function nextActor(m, st, pusher) {
   const p = st.players[st.cur];
   return m.seats.some(s => s.idx === st.cur) && p && p.alive !== false ? st.cur : pusher;
 }
+/* Crear una partida ya empezada (sin sala previa) */
 async function createGame(req, res) {
   needAuth(req);
   const b = await readJsonBody(req);
@@ -347,45 +331,163 @@ async function createGame(req, res) {
   const hostName = cleanName(st.players[host].name);
   if (!hostName || hostName !== st.players[host].name) fail(400, 'Escribe tu nombre: letras, números, espacios y . _ - (hasta 16).');
   if (st.players.some(p => p.idx !== host && !seats.includes(p.idx) && String(p.name).toLowerCase() === hostName.toLowerCase())) fail(400, 'Dos jugadores no pueden llamarse igual.');
-  let n = 0;
-  try { n = (await fsp.readdir(path.join(DATA, 'games'))).length; } catch (e) { /* vacío */ }
-  if (n >= MAX_GAMES) fail(503, 'El servidor ya tiene demasiadas partidas en línea.');
-  // partida reservada desde el menú: sus invitaciones ya se han enviado, así que valen su identificador y sus códigos
-  let id = rid(10);
-  const toks = {};
-  if (b.id != null) {
-    id = String(b.id);
-    if (!GAME_ID.test(id)) fail(400, 'Identificador de partida no válido.');
-    const r = await readJson(reservedFile(id));
-    if (r && r.cid !== clientId(req)) fail(409, 'Ese identificador de partida es de otro navegador.', { code: 'taken' });
-    for (const [k, v] of Object.entries(b.tokens || {})) {
-      const idx = Number(k);
-      if (!seats.includes(idx) || idx === host || !/^[A-Za-z0-9_-]{24}$/.test(String(v))) fail(400, 'Invitaciones no válidas.');
-      toks[idx] = String(v);
-    }
-    if (new Set(Object.values(toks)).size !== Object.keys(toks).length) fail(400, 'Invitaciones repetidas.');
-  }
-  const now = Date.now();
+  if (await countGames() >= MAX_GAMES) fail(503, 'El servidor ya tiene demasiadas partidas en línea.');
+  const id = rid(10), now = Date.now();
   const meta = Object.assign({
     id, title: String(b.title || 'Partida').slice(0, 80), created: now, updated: now, version: 1, actor: host, host,
     gid: typeof st.gid === 'string' ? st.gid.slice(0, 40) : null,
-    seats: seats.map(idx => ({ idx, name: idx === host ? hostName : null, token: toks[idx] || token() })),
+    seats: seats.map(idx => ({ idx, name: idx === host ? hostName : null, token: token() })),
   }, summary(st));
-  await fsp.mkdir(path.join(DATA, 'games'), { recursive: true });
-  try { await fsp.mkdir(gameDir(id)); } catch (e) { if (e.code === 'EEXIST') fail(409, 'Esa partida ya existe.', { code: 'exists' }); throw e; }
+  await fsp.mkdir(gameDir(id), { recursive: true });
   await writeAtomic(path.join(gameDir(id), 'state.gz'), await gzip(Buffer.from(JSON.stringify(st))));
   await writeAtomic(path.join(gameDir(id), 'meta.json'), JSON.stringify(meta));
-  await fsp.rm(reservedFile(id), { force: true });
   const tokens = {};
   for (const s of meta.seats) tokens[s.idx] = s.token;
   console.log(`partida en línea ${id} creada (${seats.length} asientos humanos)`);
   return json(req, res, 200, { id, tokens, meta: publicMeta(meta, host) });
 }
+
+/* ---------- Salas: la partida existe desde que se pulsa «Nueva partida» ----------
+   Desde el primer momento tiene su identificador y guarda sus ajustes (jugadores, mapa) y sus invitaciones.
+   Mientras no empieza, cada invitado acepta en ella (elige su nombre) y espera; se puede dejar a medias y seguir
+   otro día. Al empezar, la misma partida (mismo identificador, mismos enlaces) pasa a jugarse. */
+const SLOT_TYPES = ['human', 'friend', 'ai', 'none'], MAP_SIZES = [36, 48, 64, 96, 128];
+const COLOR_NAMES = ['Rojo', 'Azul', 'Verde', 'Morado'];
+const ROOM_DAYS = +process.env.ROOM_TTL_DAYS || 30;
+function cleanSetup(s) {
+  s = s && typeof s === 'object' ? s : {};
+  const slots = [0, 1, 2, 3].map(i => {
+    const x = (Array.isArray(s.slots) && s.slots[i]) || {};
+    const type = SLOT_TYPES.includes(x.type) ? x.type : ['human', 'ai', 'none', 'none'][i];
+    return { type, fac: Number.isInteger(x.fac) && x.fac >= -1 && x.fac <= 5 ? x.fac : -1, name: type === 'human' ? cleanName(x.name) : '' };
+  });
+  const gen = {};
+  if (s.gen && typeof s.gen === 'object') for (const [k, v] of Object.entries(s.gen)) if (/^[a-z]{1,12}$/i.test(k) && Number.isInteger(v) && v >= 0 && v <= 3) gen[k] = v;
+  return {
+    slots, size: MAP_SIZES.includes(s.size) ? s.size : 48, difficulty: [0, 1, 2, 3].includes(s.difficulty) ? s.difficulty : 1,
+    seed: Number.isInteger(s.seed) && s.seed > 0 && s.seed < 2 ** 32 ? s.seed : 1 + crypto.randomInt(1e9),
+    seedTxt: String(s.seedTxt || '').slice(0, 40), gen,
+  };
+}
+/* Los asientos siguen a las tarjetas: el del anfitrión, en su tarjeta «Humano»; uno por invitado, con su enlace,
+   que se conserva mientras su tarjeta siga siendo de invitado */
+function roomSeats(m) {
+  const host = m.seats.find(s => s.host);
+  const hs = m.setup.slots.findIndex(x => x.type === 'human');
+  host.idx = hs;
+  host.name = hs >= 0 ? m.setup.slots[hs].name : '';
+  const seats = [host];
+  m.setup.slots.forEach((x, i) => {
+    if (x.type === 'friend') seats.push(m.seats.find(s => !s.host && s.idx === i) || { idx: i, name: null, token: token() });
+  });
+  m.seats = seats;
+  m.host = hs;
+  m.title = host.name ? `Partida de ${host.name}` : 'Partida nueva';
+}
+/* Nombres ya usados en la sala, salvo el de una tarjeta: los que han elegido los demás y los que tendrán la IA */
+function lobbyNames(m, except) {
+  const out = [];
+  let k = 0;
+  m.setup.slots.forEach((x, i) => {
+    if (x.type === 'none') return;
+    if (i !== except) {
+      if (x.type === 'friend') { const s = m.seats.find(y => !y.host && y.idx === i); if (s && s.name) out.push(s.name); }
+      else out.push(x.type === 'human' && x.name ? x.name : COLOR_NAMES[k]);
+    }
+    k++;
+  });
+  return out.map(n => n.toLowerCase());
+}
+async function createRoom(req, res) {
+  needAuth(req);
+  const b = await readJsonBody(req);
+  if (await countGames() >= MAX_GAMES) fail(503, 'El servidor ya tiene demasiadas partidas.');
+  const now = Date.now();
+  const m = { id: rid(10), lobby: true, created: now, updated: now, version: 1, setup: cleanSetup(b && b.setup), seats: [{ idx: -1, host: true, name: '', token: token() }] };
+  roomSeats(m);
+  await fsp.mkdir(path.join(DATA, 'games'), { recursive: true });
+  await fsp.mkdir(gameDir(m.id));
+  await writeAtomic(path.join(gameDir(m.id), 'meta.json'), JSON.stringify(m));
+  console.log(`partida ${m.id} creada (aún sin empezar)`);
+  return json(req, res, 200, { id: m.id, token: m.seats[0].token, meta: publicMeta(m, m.host) });
+}
+/* Quien la creó cambia los ajustes de la sala */
+async function putRoom(req, res, id, tok) {
+  const b = await readJsonBody(req);
+  return withLock('game:' + id, async () => {
+    const m = await gameMeta(id);
+    const me = seatByTok(m, tok);
+    if (!m.lobby) fail(409, 'La partida ya ha empezado.', { code: 'started' });
+    if (!me.host) fail(403, 'Solo quien creó la partida puede cambiarla.');
+    const setup = cleanSetup(b && b.setup);
+    // el anfitrión no puede llamarse como un invitado que ya ha aceptado
+    const hs = setup.slots.findIndex(x => x.type === 'human'), hn = hs >= 0 ? setup.slots[hs].name : '';
+    if (hn && m.seats.some(s => !s.host && s.name && s.name.toLowerCase() === hn.toLowerCase() && setup.slots[s.idx].type === 'friend')) fail(409, `Ya hay un invitado que se llama ${hn}: elige otro nombre.`, { code: 'name' });
+    m.setup = setup;
+    roomSeats(m);
+    m.version++; m.updated = Date.now();
+    await writeAtomic(path.join(gameDir(id), 'meta.json'), JSON.stringify(m));
+    reseat(id, m);
+    broadcast(id, 'room', { version: m.version, by: String((b && b.tab) || '').slice(0, 20) });
+    return json(req, res, 200, { meta: publicMeta(m, me.idx) });
+  });
+}
+/* Empezar: la sala pasa a ser la partida en línea (mismo identificador, mismos enlaces) */
+async function startRoom(req, res, id, tok) {
+  const b = await readJsonBody(req);
+  const st = b && b.state;
+  if (!validState(st)) fail(400, 'Estado de partida no válido.');
+  return withLock('game:' + id, async () => {
+    const m = await gameMeta(id);
+    const me = seatByTok(m, tok);
+    if (!m.lobby) fail(409, 'La partida ya ha empezado.', { code: 'started' });
+    if (!me.host) fail(403, 'Solo quien creó la partida puede empezarla.');
+    if (!m.seats.some(s => !s.host)) fail(400, 'Sin invitados, la partida no es en línea: se juega en este navegador.', { code: 'local' });
+    if (me.idx < 0 || m.setup.slots.filter(x => x.type === 'human').length !== 1) fail(400, 'En una partida en línea, «Humano» eres solo tú: tus amigos van como «Invitado (en línea)».');
+    if (!me.name) fail(400, 'Escribe tu nombre: así te verán los jugadores que invites.');
+    // de tarjeta a jugador: los puestos vacíos no cuentan
+    const idx = {};
+    let k = 0;
+    m.setup.slots.forEach((x, i) => { if (x.type !== 'none') idx[i] = k++; });
+    if (st.players.length !== k || m.setup.slots.some((x, i) => x.type !== 'none' && st.players[idx[i]].type !== (x.type === 'ai' ? 'ai' : 'human'))) fail(409, 'La partida no coincide con los ajustes guardados: vuelve a intentarlo.', { code: 'setup' });
+    const seats = m.seats.map(s => ({ idx: idx[s.idx], name: s.name, token: s.token }));
+    const host = idx[me.idx];
+    const meta = {
+      id, title: String(b.title || m.title).slice(0, 80), created: m.created, updated: Date.now(), version: m.version + 1, actor: host, host,
+      gid: typeof st.gid === 'string' ? st.gid.slice(0, 40) : null, seats,
+    };
+    fixNames(meta, st);
+    Object.assign(meta, summary(st));
+    await writeAtomic(path.join(gameDir(id), 'state.gz'), await gzip(Buffer.from(JSON.stringify(st))));
+    await writeAtomic(path.join(gameDir(id), 'meta.json'), JSON.stringify(meta));
+    reseat(id, meta);
+    broadcast(id, 'start', { version: meta.version });
+    const tokens = {};
+    for (const s of seats) tokens[s.idx] = s.token;
+    console.log(`partida ${id} empieza (${seats.length} jugadores en línea)`);
+    return json(req, res, 200, { id, tokens, meta: publicMeta(meta, host) });
+  });
+}
+/* Descartar una partida que aún no ha empezado */
+async function deleteRoom(req, res, id, tok) {
+  return withLock('game:' + id, async () => {
+    const m = await gameMeta(id);
+    const me = seatByTok(m, tok);
+    if (!m.lobby) fail(409, 'La partida ya ha empezado: no se puede descartar.', { code: 'started' });
+    if (!me.host) fail(403, 'Solo quien creó la partida puede descartarla.');
+    await fsp.rm(gameDir(id), { recursive: true, force: true });
+    broadcast(id, 'gone', {});
+    const set = subs.get(id);
+    subs.delete(id);
+    if (set) for (const x of [...set]) x.res.end();
+    console.log(`partida ${id} descartada antes de empezar`);
+    return json(req, res, 200, { ok: true });
+  });
+}
 async function getGame(req, res, id, tok) {
-  let m;
-  // invitación abierta antes de que exista la partida: no es un error, es esperar
-  try { m = await gameMeta(id); } catch (e) { if (e.extra && e.extra.code === 'pending') return json(req, res, 202, Object.assign({ pending: true }, e.extra)); throw e; }
+  const m = await gameMeta(id);
   const seat = seatOf(m, tok);
+  if (m.lobby) return json(req, res, 200, { meta: publicMeta(m, seat), room: true });
   const state = (await gunzip(await fsp.readFile(path.join(gameDir(id), 'state.gz')))).toString('utf8');
   return send(req, res, 200, `{"meta":${JSON.stringify(publicMeta(m, seat))},"state":${state}}`);
 }
@@ -394,16 +496,17 @@ async function claimSeat(req, res, id, tok) {
   const b = await readJsonBody(req);
   return withLock('game:' + id, async () => {
     const m = await gameMeta(id);
-    const seat = seatOf(m, tok);
-    const s = m.seats.find(x => x.idx === seat);
+    const s = seatByTok(m, tok), seat = s.idx;
     if (!pending(s)) fail(409, 'Esta invitación ya está aceptada.', { code: 'claimed' });
     const name = cleanName(b && b.name);
     if (!name) fail(400, 'Escribe un nombre: letras, números, espacios y . _ - (hasta 16).');
     // no puede repetir el de otro jugador (las invitaciones sin aceptar aún no tienen nombre)
-    const taken = m.players.some(p => p.idx !== seat && !m.seats.some(x => x.idx === p.idx && pending(x)) && String(p.name).toLowerCase() === name.toLowerCase());
+    const taken = m.lobby ? lobbyNames(m, seat).includes(name.toLowerCase())
+      : m.players.some(p => p.idx !== seat && !m.seats.some(x => x.idx === p.idx && pending(x)) && String(p.name).toLowerCase() === name.toLowerCase());
     if (taken) fail(409, `Ya hay un jugador que se llama ${name}: elige otro nombre.`, { code: 'name' });
     s.name = name;
-    const p = m.players.find(x => x.idx === seat);
+    if (m.lobby) m.updated = Date.now();
+    const p = !m.lobby && m.players.find(x => x.idx === seat);
     if (p) p.name = name;
     await writeAtomic(path.join(gameDir(id), 'meta.json'), JSON.stringify(m));
     broadcast(id, 'seat', { idx: seat, name });
@@ -423,6 +526,7 @@ async function putGame(req, res, id, tok, base) {
   return withLock('game:' + id, async () => {
     const m = await gameMeta(id);
     const seat = seatOf(m, tok);
+    if (m.lobby) fail(409, 'La partida aún no ha empezado.', { code: 'lobby', version: m.version });
     if (m.over) fail(409, 'La partida ya ha terminado.', { code: 'over', version: m.version, actor: m.actor });
     if (seat !== m.actor) fail(409, 'No es tu turno.', { code: 'actor', version: m.version, actor: m.actor });
     if (Number(base) !== m.version) fail(409, 'La partida ha cambiado.', { code: 'version', version: m.version, actor: m.actor });
@@ -506,7 +610,7 @@ async function adoptAiTurn(id) {
   return withLock('game:' + id, async () => {
     let m;
     try { m = await gameMeta(id); } catch (e) { return; }
-    if (m.over || m.seats.some(s => s.idx === m.cur)) return;           // le toca a un jugador: se le espera a él
+    if (m.lobby || m.over || m.seats.some(s => s.idx === m.cur)) return;   // le toca a un jugador: se le espera a él
     const on = online(id);
     if (on.has(m.actor)) return;                                         // quien juega la IA sigue ahí
     const gone = leftAt.get(id + ':' + m.actor);
@@ -521,6 +625,18 @@ async function adoptAiTurn(id) {
     broadcast(id, 'update', { version: m.version, actor: m.actor, cur: m.cur, day: m.day, over: m.over, by: -1 });
     console.log(`partida en línea ${id}: el turno de la IA lo sigue el asiento ${next}`);
   }).catch(e => console.error('adoptAiTurn', e));
+}
+/* Tras cambiar los asientos (sala editada, partida empezada): cada conexión, con su asiento de ahora;
+   a quien se ha quedado sin él, se le corta */
+function reseat(id, m) {
+  const set = subs.get(id);
+  if (!set) return;
+  for (const x of [...set]) {
+    const s = m.seats.find(y => safeEq(y.token, x.tok));
+    if (s) x.seat = s.idx; else { set.delete(x); x.res.end(); }
+  }
+  if (!set.size) subs.delete(id);
+  broadcast(id, 'presence', { online: [...online(id)] });
 }
 function broadcast(id, event, data) {
   const s = subs.get(id);
@@ -538,7 +654,7 @@ async function events(req, res, id, tok) {
   res.write('retry: 3000\n\n');
   let set = subs.get(id);
   if (!set) subs.set(id, set = new Set());
-  const sub = { res, seat };
+  const sub = { res, seat, tok };
   set.add(sub);
   res.write(`event: hello\ndata: ${JSON.stringify({ version: m.version, actor: m.actor })}\n\n`);
   broadcast(id, 'presence', { online: [...online(id)] });
@@ -550,7 +666,7 @@ async function events(req, res, id, tok) {
     set.delete(sub);
     if (!set.size) subs.delete(id);
     else broadcast(id, 'presence', { online: [...online(id)] });
-    if (!online(id).has(seat)) { leftAt.set(id + ':' + seat, Date.now()); setTimeout(() => adoptAiTurn(id), GRACE_MS + 50).unref(); }
+    if (!online(id).has(sub.seat)) { leftAt.set(id + ':' + sub.seat, Date.now()); setTimeout(() => adoptAiTurn(id), GRACE_MS + 50).unref(); }
   });
 }
 /* Borra las partidas en línea abandonadas */
@@ -558,21 +674,14 @@ async function cleanup() {
   const dir = path.join(DATA, 'games');
   let names = [];
   try { names = await fsp.readdir(dir); } catch (e) { return; }
-  const limit = Date.now() - TTL_DAYS * 864e5;
+  // las que no llegaron a empezar caducan antes
+  const limit = Date.now() - TTL_DAYS * 864e5, roomLimit = Date.now() - ROOM_DAYS * 864e5;
   for (const n of names) {
     const m = await readJson(path.join(dir, n, 'meta.json')).catch(() => null);
-    if (m && m.updated < limit && !subs.has(n)) {
+    if (m && m.updated < (m.lobby ? roomLimit : limit) && !subs.has(n)) {
       await fsp.rm(path.join(dir, n), { recursive: true, force: true });
-      console.log(`partida en línea ${n} borrada por inactividad`);
+      console.log(`partida ${n} borrada por inactividad`);
     }
-  }
-  // reservas que nunca llegaron a ser partida
-  let rs = [];
-  try { rs = await fsp.readdir(path.join(DATA, 'reserved')); } catch (e) { return; }
-  const old = Date.now() - RESERVE_DAYS * 864e5;
-  for (const n of rs) {
-    const r = await readJson(path.join(DATA, 'reserved', n)).catch(() => null);
-    if (!r || r.at < old) await fsp.rm(path.join(DATA, 'reserved', n), { force: true });
   }
 }
 
@@ -583,8 +692,7 @@ async function api(req, res, url) {
   const [a, b, c] = parts;
   if (a === 'ping' && parts.length === 1) return json(req, res, 200, { ok: true, app: 'ryh', locked: !authorized(req) });
   if (a === 'login' && parts.length === 1 && m === 'POST') return login(req, res);
-  if (a === 'reserve' && parts.length === 1 && m === 'POST') return reserveGame(req, res);
-  if (a === 'reserve' && parts.length === 2 && m === 'GET') return reserveStatus(req, res, b);
+  if (a === 'rooms' && parts.length === 1 && m === 'POST') return createRoom(req, res);
   if (a === 'saves') {
     if (parts.length === 1 && m === 'GET') { needAuth(req); return json(req, res, 200, { saves: await listSaves(clientId(req)) }); }
     if (parts.length === 1 && m === 'POST') return postSave(req, res);
@@ -595,6 +703,9 @@ async function api(req, res, url) {
     if (parts.length === 1 && m === 'POST') return createGame(req, res);
     if (parts.length === 2 && m === 'GET') return getGame(req, res, b, t);
     if (parts.length === 2 && m === 'PUT') return putGame(req, res, b, t, url.searchParams.get('v'));
+    if (parts.length === 2 && m === 'DELETE') return deleteRoom(req, res, b, t);
+    if (parts.length === 3 && c === 'room' && m === 'PUT') return putRoom(req, res, b, t);
+    if (parts.length === 3 && c === 'start' && m === 'POST') return startRoom(req, res, b, t);
     if (parts.length === 3 && c === 'info' && m === 'GET') return gameInfo(req, res, b, t);
     if (parts.length === 3 && c === 'claim' && m === 'POST') return claimSeat(req, res, b, t);
     if (parts.length === 3 && c === 'events' && m === 'GET') return events(req, res, b, t);

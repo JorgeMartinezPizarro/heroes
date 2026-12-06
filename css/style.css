@@ -406,6 +406,104 @@ input.wide, input[type=range].wide { width: 100%; }
 .howto summary { cursor: pointer; color: var(--gold); font-size: 18px; }
 .howto li { margin: 5px 0; }
 
+/* ---------- Menú principal, al estilo clásico: título y una columna de opciones sobre un mapa ---------- */
+#menu[data-screen=title], #menu[data-screen=bye] { align-items: center; }
+.titleBg {
+  position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated;
+  filter: brightness(.42) saturate(.75); z-index: 0; pointer-events: none;
+}
+#menu[data-screen=title]::before, #menu[data-screen=bye]::before {
+  content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(20, 18, 28, .15) 0%, rgba(20, 18, 28, .55) 60%, rgba(13, 11, 18, .9) 100%);
+}
+.titleBox {
+  position: relative; z-index: 1; margin: auto; width: min(540px, 100%); text-align: center;
+  background: rgba(38, 34, 52, .94); border: 3px solid var(--ink);
+  box-shadow: inset 0 0 0 3px var(--gold), inset 0 0 0 5px var(--ink), 10px 10px 0 rgba(0, 0, 0, .55);
+  padding: 22px 34px 18px;
+}
+.titleBox h1 { font-size: 50px; margin: 2px 0 0; text-shadow: 3px 3px 0 var(--ink), 0 0 22px rgba(224, 176, 74, .4); }
+.titleBox .sub { color: var(--muted); margin-bottom: 4px; }
+.titleBox .menuBanner { flex-wrap: nowrap; }
+.titleBox .menuBanner img { height: 56px; width: auto; }
+.titleMenu { display: flex; flex-direction: column; gap: 9px; width: min(360px, 100%); margin: 18px auto 10px; }
+.tBtn {
+  position: relative; width: 100%; padding: 10px 34px; font-family: var(--title); font-size: 24px; letter-spacing: .03em;
+  text-shadow: 2px 2px 0 var(--ink); line-height: 1.15;
+}
+.tBtn small { display: block; margin-top: 3px; font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; color: #e6dcc6; text-shadow: none; letter-spacing: 0; }
+.tBtn.gold { background: #a8742a; color: #fff6dc; }
+.tBtn.gold:hover:not(:disabled) { background: #c08636; color: #fff; }
+/* la opción elegida (ratón o teclado), con sus flechas, como en los menús de siempre */
+.tBtn:hover:not(:disabled)::before, .tBtn:focus-visible::before, .tBtn:hover:not(:disabled)::after, .tBtn:focus-visible::after {
+  content: '▶'; position: absolute; top: 50%; transform: translateY(-50%); font-size: 15px; color: var(--gold2);
+}
+.tBtn:hover:not(:disabled)::before, .tBtn:focus-visible::before { left: 12px; }
+.tBtn:hover:not(:disabled)::after, .tBtn:focus-visible::after { content: '◀'; right: 12px; }
+.tBtn:focus-visible { outline: 2px solid var(--gold2); outline-offset: 2px; color: var(--gold2); }
+.tBadge {
+  display: inline-block; margin-left: 6px; padding: 1px 7px; vertical-align: 3px; font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px; letter-spacing: 0; text-shadow: none; color: var(--gold2); background: #3a3350; border: 2px solid var(--ink);
+}
+.tBadge.hot { background: #a8742a; color: #fff; animation: tPulse 1.6s ease-in-out infinite; }
+@keyframes tPulse { 50% { box-shadow: 0 0 0 3px rgba(255, 224, 138, .35); } }
+.titleFoot { max-width: 440px; margin: 4px auto 0; line-height: 1.35; }
+.bye .sub { margin: 10px auto 4px; max-width: 400px; }
+.optBody { text-align: left; display: flex; flex-direction: column; gap: 4px; }
+.optBody > label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.optBody .pRow input { flex: 1; }
+.msgBody.howto ul { margin: 0; padding-left: 20px; }
+
+/* ---------- Pantallas de Nueva partida (su sala) y Cargar partida ---------- */
+.setupHead { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; margin-bottom: 14px; }
+.setupHead > :first-child { justify-self: start; }
+.setupHead > :last-child { justify-self: end; }
+.setupHead h1 { font-size: 40px; margin: 0; }
+.roomTag { font-family: "Segoe UI", system-ui, sans-serif; font-size: 14px; color: var(--muted); }
+.roomTag code { margin-left: 4px; padding: 2px 7px; background: var(--deep); border: 2px solid var(--ink); color: var(--gold2); font-size: 14px; user-select: all; }
+.loadBox { width: min(1320px, 100%); }
+.loadGrid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; align-items: stretch; text-align: left; }
+.loadGrid .onlineBox { margin-top: 0; }
+.tag.room { background: #4a3a1e; color: var(--gold2); }
+.tag.me { background: #a8742a; color: #fff; }
+.pCard.me { box-shadow: inset 2px 2px 0 var(--lo), 0 0 0 2px var(--gold2); }
+.setupBox.guest select:disabled { opacity: .85; }
+.mSide h4 { margin: 8px 0 0; font-family: var(--title); font-size: 18px; color: var(--gold); font-weight: 600; text-shadow: 2px 2px 0 var(--ink); }
+#rSaved { min-height: 1.3em; }
+.mSide .pRow { flex-wrap: nowrap; }
+.mSide .pRow input { flex: 1; min-width: 0; }
+.rList { display: flex; flex-direction: column; gap: 5px; }
+.rRow { padding: 5px 9px; background: var(--deep); border: 2px solid var(--ink); box-shadow: inset 2px 2px 0 var(--lo); font-family: "Segoe UI", system-ui, sans-serif; font-size: 15px; }
+.rWait, .roomWait { padding: 10px 12px; background: rgba(224, 176, 74, .08); border: 1px dashed rgba(224, 176, 74, .55); color: #eee3c8; }
+.roomWait { width: 100%; text-align: center; font-size: 19px; }
+.roomWait img.px { vertical-align: -6px; margin-right: 6px; animation: tPulse 1.6s ease-in-out infinite; }
+.mToast {
+  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 300; padding: 10px 18px;
+  background: var(--panel); border: 3px solid var(--ink); box-shadow: inset 0 0 0 2px var(--gold), 6px 6px 0 rgba(0, 0, 0, .5);
+  color: var(--gold2); animation: mToast 4s ease forwards;
+}
+@keyframes mToast { 0% { opacity: 0; transform: translate(-50%, 12px); } 8%, 85% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+@media (min-width: 1840px) and (min-height: 1000px) { .titleBox { zoom: 1.25; } }
+@media (min-width: 2400px) and (min-height: 1300px) { .titleBox { zoom: 1.6; } }
+@media (max-width: 860px) {
+  .loadGrid { grid-template-columns: 1fr; }
+  .setupHead { grid-template-columns: auto 1fr; }
+  .setupHead .roomTag { grid-column: 1 / -1; justify-self: center; }
+  .setupHead h1 { font-size: 30px; }
+}
+@media (max-width: 600px) {
+  .titleBox { padding: 16px 14px 14px; }
+  .titleBox .menuBanner img { height: 34px; }
+  .titleBox h1 { font-size: 38px; }
+}
+@media (max-height: 700px) {
+  .titleBox { padding-top: 12px; }
+  .titleBox .menuBanner img { height: 40px; width: auto; }
+  .titleBox h1 { font-size: 38px; }
+  .titleMenu { gap: 6px; margin-top: 10px; }
+  .tBtn { padding: 7px 30px; font-size: 21px; }
+}
+
 @media (max-width: 900px) {
   #main { grid-template-columns: 1fr 230px; }
   #minimap { width: 210px; height: 210px; }
