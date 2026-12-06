@@ -841,7 +841,7 @@ const Game = {
     this.rebuildIndex();
     const diff = setup.difficulty;
     G.players = setup.players.map((s, i) => ({
-      idx: i, name: D.PLAYER_COLORS[i].name, color: D.PLAYER_COLORS[i].c, fac: s.fac, type: s.type,
+      idx: i, name: U.cleanName(s.name) || D.PLAYER_COLORS[i].name, color: D.PLAYER_COLORS[i].c, fac: s.fac, type: s.type,
       res: Object.assign({}, s.type === 'human' ? D.START_RES[diff] : D.START_RES[(D.AI_LEVEL[diff] || D.AI_LEVEL[1]).start]),
       alive: true, explored: new Array(G.w * G.h).fill(0), tavern: [],
     }));

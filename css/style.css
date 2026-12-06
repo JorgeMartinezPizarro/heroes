@@ -329,6 +329,7 @@ input.wide, input[type=range].wide { width: 100%; }
 .pRow { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
 .pRow b { width: 64px; }
 .pRow select { min-width: 120px; }
+.pRow input.pName { flex: 1 1 90px; min-width: 90px; max-width: 180px; }
 .pRow label { color: var(--muted); }
 .howto { text-align: left; margin-top: 16px; color: #d8d0c0; }
 .howto summary { cursor: pointer; color: var(--gold); font-size: 18px; }

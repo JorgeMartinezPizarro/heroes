@@ -4,10 +4,10 @@ window.addEventListener('DOMContentLoaded', () => {
   Net.init();
   R.init();
   UI.init();
-  // enlace de una partida en línea: ?partida=ID&asiento=CÓDIGO
+  // partida en línea: ?partida=ID&asiento=CÓDIGO (enlace personal) o ?partida=ID (con el jugador que recuerda este navegador)
   const q = new URLSearchParams(location.search);
-  if (q.get('partida') && q.get('asiento')) {
-    Net.ready.then(() => Online.join(q.get('partida'), q.get('asiento'))).catch(e => {
+  if (q.get('partida')) {
+    Net.ready.then(() => q.get('asiento') ? Online.join(q.get('partida'), q.get('asiento')) : Online.open(q.get('partida'))).catch(e => {
       try { history.replaceState(null, '', location.pathname); } catch (er) { /* file:// */ }
       UI.msg('Partida en línea', `No se pudo entrar en la partida: ${U.esc(e.message)}`);
     });

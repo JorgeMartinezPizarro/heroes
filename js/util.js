@@ -31,6 +31,8 @@ const U = {
   dist(x1, y1, x2, y2) { return Math.hypot(x1 - x2, y1 - y2); },
   sleep(ms) { return new Promise(r => setTimeout(r, ms)); },
   esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); },
+  /* Nombre de jugador: letras, números, espacios y . _ - (hasta 16), para que se pueda mostrar en cualquier sitio */
+  cleanName(s) { return String(s == null ? '' : s).normalize('NFC').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16).trim(); },
   fmt(n) { return Math.round(n).toLocaleString('es-ES'); },
   rgb(hex) { const v = parseInt(hex.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; },
   shade(hex, f) {

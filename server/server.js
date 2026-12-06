@@ -263,6 +263,17 @@ function summary(st) {
     players: (st.players || []).map(p => ({ idx: p.idx, name: p.name, color: p.color, fac: p.fac, type: p.type, alive: p.alive })),
   };
 }
+/* Nombre de jugador (igual que U.cleanName en el juego) */
+const cleanName = s => String(s == null ? '' : s).normalize('NFC').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16).trim();
+/* La partida fija quién es quién: cada asiento con su nombre, y el identificador interno de la partida */
+function sameIdentity(m, st) {
+  if (m.gid && st.gid !== m.gid) return false;
+  if (m.players && st.players.length !== m.players.length) return false;
+  return m.seats.every(s => {
+    const p = st.players[s.idx];
+    return p && p.type === 'human' && (s.name == null || p.name === s.name);
+  });
+}
 function validState(st) {
   return st && typeof st === 'object' && Array.isArray(st.players) && st.players.length >= 2 && st.players.length <= 8
     && Number.isInteger(st.cur) && st.cur >= 0 && st.cur < st.players.length;
@@ -272,7 +283,7 @@ function publicMeta(m, seat) {
   return {
     id: m.id, title: m.title, created: m.created, updated: m.updated, version: m.version, actor: m.actor, seat,
     cur: m.cur, day: m.day, turnNo: m.turnNo, phase: m.phase, over: m.over, w: m.w, h: m.h, players: m.players,
-    seats: m.seats.map(s => ({ idx: s.idx, online: on.has(s.idx) })),
+    host: m.host, seats: m.seats.map(s => ({ idx: s.idx, name: s.name, online: on.has(s.idx) })),
   };
 }
 /* Quién tiene que mover: si le toca a un humano, él; si le toca a la IA, el navegador que acaba de jugar (la ejecuta él) */
@@ -290,14 +301,18 @@ async function createGame(req, res) {
   if (!seats.length || seats.some(i => !Number.isInteger(i) || !st.players[i] || st.players[i].type !== 'human')) fail(400, 'Asientos no válidos.');
   const host = Number(b.host);
   if (!seats.includes(host)) fail(400, 'El anfitrión tiene que tener asiento.');
+  const names = seats.map(i => cleanName(st.players[i].name));
+  if (names.some((n, k) => !n || n !== st.players[seats[k]].name)) fail(400, 'Cada jugador necesita un nombre (letras, números, espacios y . _ -; hasta 16).');
+  if (new Set(names.map(n => n.toLowerCase())).size !== names.length) fail(400, 'Dos jugadores no pueden llamarse igual.');
   let n = 0;
   try { n = (await fsp.readdir(path.join(DATA, 'games'))).length; } catch (e) { /* vacío */ }
   if (n >= MAX_GAMES) fail(503, 'El servidor ya tiene demasiadas partidas en línea.');
   const id = rid(10);
   const now = Date.now();
   const meta = Object.assign({
-    id, title: String(b.title || 'Partida').slice(0, 80), created: now, updated: now, version: 1, actor: host,
-    seats: seats.map(idx => ({ idx, token: token() })),
+    id, title: String(b.title || 'Partida').slice(0, 80), created: now, updated: now, version: 1, actor: host, host,
+    gid: typeof st.gid === 'string' ? st.gid.slice(0, 40) : null,
+    seats: seats.map((idx, k) => ({ idx, name: names[k], token: token() })),
   }, summary(st));
   await fsp.mkdir(gameDir(id), { recursive: true });
   await writeAtomic(path.join(gameDir(id), 'state.gz'), await gzip(Buffer.from(JSON.stringify(st))));
@@ -328,6 +343,7 @@ async function putGame(req, res, id, tok, base) {
     if (m.over) fail(409, 'La partida ya ha terminado.', { code: 'over', version: m.version, actor: m.actor });
     if (seat !== m.actor) fail(409, 'No es tu turno.', { code: 'actor', version: m.version, actor: m.actor });
     if (Number(base) !== m.version) fail(409, 'La partida ha cambiado.', { code: 'version', version: m.version, actor: m.actor });
+    if (!sameIdentity(m, st)) fail(409, 'Lo enviado no es esta partida o cambia sus jugadores: se recarga la del servidor.', { code: 'identity', version: m.version, actor: m.actor });
     await writeAtomic(path.join(gameDir(id), 'state.gz'), await gzip(buf));
     Object.assign(m, summary(st), { version: m.version + 1, updated: Date.now(), actor: nextActor(m, st, seat) });
     await writeAtomic(path.join(gameDir(id), 'meta.json'), JSON.stringify(m));

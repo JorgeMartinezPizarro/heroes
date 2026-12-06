@@ -9,7 +9,16 @@ Abre `index.html` con doble clic y juega contra la IA o con varios jugadores en 
 Con el servidor del juego (abajo) se añaden dos cosas:
 
 - **Partidas guardadas en el servidor.** «Guardar» pide un nombre; con un nombre que ya existe, se sobrescribe. Cada partida tiene además su propio autoguardado, que se pone al día durante el turno y al cerrar la pestaña. Una pestaña antigua no puede pisar el autoguardado de una partida más avanzada.
-- **Partidas en línea con amigos.** En el menú, pon a tus amigos como «Amigo (en línea)» y envía a cada uno el enlace que aparece al crear la partida. Cada enlace es personal: quien lo abre juega con ese color, desde su navegador. La partida se guarda sola en el servidor y aparece en el menú, en «Partidas en línea».
+- **Partidas en línea con amigos, por invitación.** En el menú, pon a cada amigo como «Invitado (en línea)» y escribe su nombre. Al crear la partida aparece un enlace para cada invitado: envíaselo. La partida se guarda sola en el servidor y aparece en el menú, en «Partidas en línea».
+
+### Invitaciones e identidad
+
+- Nadie se une al azar: solo se entra con un enlace de invitación.
+- La partida fija, al crearse, su identificador y quién es quién: el nombre y el color de cada jugador. El servidor rechaza cualquier cambio de esos datos.
+- Cada enlace lleva un código secreto propio y entra siempre como ese jugador, desde cualquier navegador. No hay que compartir el tuyo: quien lo abre juega como tú.
+- En la barra de direcciones solo queda `?partida=ID`, sin el código. Si alguien la copia y la envía, no da la identidad de nadie: sin el enlace personal no se entra.
+- Cada navegador recuerda con qué jugador entró. Recargar o volver desde el menú mantiene la identidad. Si en un mismo navegador se abren los enlaces de dos jugadores de la misma partida, pregunta con cuál entrar.
+- La partida espera siempre a cada jugador: nada se juega por él.
 
 Las partidas del servidor van unidas a cada navegador, mediante un código que se ve en «Partidas guardadas». Para ver las mismas partidas en otro navegador, escribe allí ese código.
 

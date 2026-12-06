@@ -1,5 +1,9 @@
 'use strict';
 /* Partidas en línea: cada jugador humano juega desde su navegador con un enlace personal.
+   - Al crear la partida, el anfitrión escribe el nombre de cada invitado y le envía su enlace. La partida fija
+     su identificador y quién es quién: cada enlace lleva un código secreto que entra siempre como ese jugador.
+   - En la barra de direcciones queda solo ?partida=ID (sin el código): copiarla no da la identidad de nadie.
+     Este navegador recuerda con qué jugador entró en cada partida.
    El servidor guarda la partida y avisa a todos cuando cambia (Server-Sent Events).
    - Solo sube cambios el jugador al que le toca (el «actor»). Los turnos de la IA los juega el navegador
      de quien acaba de terminar, que sube la partida al llegar al turno del siguiente humano.
@@ -13,20 +17,31 @@ const Online = {
   shownOver: false, shownDead: false,
   bnet: null, inBattle: null, battleDone: null,
 
+  /* Enlace personal (invitación): entra como ese jugador desde cualquier navegador */
   url(id, tok) { return `${location.origin}${location.pathname}?partida=${id}&asiento=${encodeURIComponent(tok)}`; },
+  /* Lo que se ve en la barra de direcciones: la partida, sin el código de nadie */
+  here(id) { return `${location.pathname}?partida=${id}`; },
   q() { return `t=${encodeURIComponent(this.token)}`; },
 
   /* ---------- Partidas en línea recordadas en este navegador ---------- */
   list() {
     try { const a = JSON.parse(localStorage.getItem('ryh_online') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
   },
+  /* Una entrada por partida y jugador: si en este navegador se abren dos enlaces de la misma partida, quedan los dos */
   remember(e) {
-    const all = this.list(), prev = all.find(x => x.id === e.id);
-    const list = [Object.assign({}, prev, e, { when: Date.now() })].concat(all.filter(x => x.id !== e.id)).slice(0, 20);
+    const same = x => x.id === e.id && x.seat === e.seat;
+    const all = this.list(), prev = all.find(same);
+    const list = [Object.assign({}, prev, e, { when: Date.now() })].concat(all.filter(x => !same(x))).slice(0, 30);
     try { localStorage.setItem('ryh_online', JSON.stringify(list)); } catch (er) { /* ignorar */ }
   },
-  forget(id) {
-    try { localStorage.setItem('ryh_online', JSON.stringify(this.list().filter(x => x.id !== id))); } catch (e) { /* ignorar */ }
+  forget(id, seat) {
+    try { localStorage.setItem('ryh_online', JSON.stringify(this.list().filter(x => !(x.id === id && x.seat === seat)))); } catch (e) { /* ignorar */ }
+  },
+  /* Con qué jugador está esta pestaña en cada partida (para recargar sin el código en la dirección) */
+  tabToken(id, tok) {
+    const k = 'ryh_tab_' + id;
+    try { if (tok) sessionStorage.setItem(k, tok); else return sessionStorage.getItem(k); } catch (e) { /* ignorar */ }
+    return null;
   },
 
   /* ---------- Crear, entrar y salir ---------- */
@@ -41,21 +56,50 @@ const Online = {
     for (const s of seats) links[s] = this.url(r.id, r.tokens[s]);
     this.attach(r.id, r.tokens[host], r.meta);
     this.links = links;
-    this.remember({ id: r.id, token: r.tokens[host], seat: host, title, links });
+    this.remember({ id: r.id, token: r.tokens[host], seat: host, name: G.players[host].name, title, links });
   },
+  /* Entra con un enlace personal (o con el que este navegador recuerda) */
   async join(id, tok) {
     const r = await Net.req('GET', `api/games/${encodeURIComponent(id)}?t=${encodeURIComponent(tok)}`);
-    const known = this.list().find(x => x.id === id);
+    const known = this.list().find(x => x.id === id && x.token === tok);
     this.attach(id, tok, r.meta);
     this.links = (known && known.links) || null;
-    this.remember({ id, token: tok, seat: r.meta.seat, title: r.meta.title });
+    const me = r.state.players[r.meta.seat] || {};
+    this.remember({ id, token: tok, seat: r.meta.seat, name: me.name, title: r.meta.title });
     UI.closeModals();
     this.apply(r.state, r.meta, true);
     UI.showGame();
     const hs = Game.heroesOf(this.seat), cs = Game.castlesOf(this.seat);
     if (hs.length) R.centerOn(hs[0].x, hs[0].y); else if (cs.length) R.centerOn(cs[0].x, cs[0].y);
     UI.refresh();
-    await this.resume();
+    // la primera vez que este navegador abre el enlace: quién eres y cómo volver
+    if (!known) await this.welcome(r.meta);
+    if (this.id === id) await this.resume();
+  },
+  welcome(meta) {
+    const p = G.players[this.seat], host = meta.host != null && meta.host !== this.seat ? G.players[meta.host] : null;
+    return UI.msg('Partida en línea', `<div class="center"><span class="pdot big" style="background:${p.color}"></span> Entras como <b>${U.esc(p.name)}</b> (${D.PLAYER_COLORS[p.idx].name})${host ? `, invitado por <b>${U.esc(host.name)}</b>` : ''}.</div>
+      <ul class="news"><li>Tu enlace es personal: siempre entra como ${U.esc(p.name)}, desde cualquier navegador. No lo compartas.</li>
+      <li>Este navegador recuerda la partida: la tienes en el menú, en «Partidas en línea».</li>
+      <li>Nada se juega por ti: tus turnos te esperan, y contra ti solo se combate cuando tienes la partida abierta.</li></ul>`);
+  },
+  /* Dirección sin código (?partida=ID): se entra con el jugador que esta pestaña o este navegador recuerdan */
+  async open(id) {
+    const tab = this.tabToken(id);
+    if (tab) return this.join(id, tab);
+    const mine = this.list().filter(x => x.id === id && x.token);
+    if (!mine.length) {
+      try { history.replaceState(null, '', location.pathname); } catch (e) { /* file:// */ }
+      return UI.msg('Partida en línea', 'Para entrar en esta partida necesitas tu enlace personal, el que te envió quien la creó.<br><span class="muted small">La dirección de la partida sin ese enlace solo sirve en el navegador donde ya entraste.</span>');
+    }
+    let pick = mine[0];
+    if (mine.length > 1) {
+      const i = await UI.msg('Partida en línea', 'Este navegador ha entrado en esta partida como varios jugadores. ¿Con cuál entras?',
+        mine.map(e => `Como ${U.esc(e.name || D.PLAYER_COLORS[e.seat].name)}`).concat('Cancelar'));
+      if (!(i < mine.length)) { try { history.replaceState(null, '', location.pathname); } catch (e) { /* file:// */ } return; }
+      pick = mine[i];
+    }
+    return this.join(id, pick.token);
   },
   rejoin() {
     const j = this.lastJoin;
@@ -69,7 +113,8 @@ const Online = {
       presence: meta.seats.filter(s => s.online).map(s => s.idx), shownOver: false, shownDead: false, gid: G && G.gid,
     });
     this.lastJoin = { id, token: tok };
-    try { history.replaceState(null, '', this.url(id, tok)); } catch (e) { /* file:// */ }
+    this.tabToken(id, tok);
+    try { history.replaceState(null, '', this.here(id)); } catch (e) { /* file:// */ }
     this.connect();
     this.timer = setInterval(() => this.tick(), 15000);
     UI.netMode(true);
@@ -330,23 +375,27 @@ const Online = {
     el.dataset.tip = `<b>Partida en línea</b><br>${humans.map(p => `${U.esc(p.name)}${p.idx === this.seat ? ' (tú)' : ''}: ${on(p) ? 'conectado' : 'sin conectar'}`).join('<br>')}<br><span class=muted>Clic: enlaces de la partida</span>`;
     el.onclick = () => this.dialog(false);
   },
-  /* Enlaces de invitación (el anfitrión ve los de todos) y quién está conectado */
+  /* Invitaciones (el anfitrión ve el enlace de cada invitado), tu enlace y quién está conectado */
   dialog(first) {
     const humans = G.players.filter(p => p.type === 'human');
+    // primero los invitados, al final tú
+    humans.sort((a, b) => (a.idx === this.seat) - (b.idx === this.seat));
     const rows = humans.map(p => {
       const me = p.idx === this.seat;
       const link = me ? this.url(this.id, this.token) : this.links && this.links[p.idx];
       const on = me || this.presence.includes(p.idx);
-      return `<div class="invRow"><div><span class="pdot big" style="background:${p.color}"></span><b>${U.esc(p.name)}</b>${me ? ' <span class="muted">(tú)</span>' : ''}
+      const lbl = me ? 'Tu enlace: con él vuelves a la partida desde cualquier navegador. No lo compartas: quien lo abra juega como tú.'
+        : `Envía este enlace a <b>${U.esc(p.name)}</b>: entrará siempre como ${U.esc(p.name)}.`;
+      return `<div class="invRow"><div><span class="pdot big" style="background:${p.color}"></span><b>${U.esc(p.name)}</b> <span class="muted small">${D.PLAYER_COLORS[p.idx].name}${me ? ' · tú' : ''}</span>
         <span class="small ${on ? 'okTxt' : 'muted'}">${on ? '● conectado' : '○ sin conectar'}</span></div>
-        ${link ? `<div class="pRow"><input readonly class="wide" value="${U.esc(link)}" data-link="${p.idx}"><button class="mini" data-copy="${p.idx}">Copiar</button></div>` : ''}</div>`;
+        ${link ? `<div class="muted small">${lbl}</div><div class="pRow"><input readonly class="wide" value="${U.esc(link)}" data-link="${p.idx}"><button class="mini" data-copy="${p.idx}">Copiar</button></div>` : ''}</div>`;
     }).join('');
     const intro = first
-      ? 'Envía a cada amigo su enlace (por chat, correo...). Cada enlace es personal: quien lo abre juega con ese color. Con el tuyo vuelves a la partida desde cualquier navegador.'
-      : this.links ? 'Enlaces de la partida. Cada uno es personal: quien lo abre juega con ese color.' : 'Tu enlace a la partida: con él vuelves a ella desde cualquier navegador.';
+      ? 'Invita a cada jugador con su enlace (por chat, correo...). Cada enlace es personal y fijo: quien lo abre entra siempre como ese jugador, con su nombre y su color.'
+      : this.links ? 'Jugadores de la partida y sus enlaces personales.' : 'Jugadores de la partida.';
     return new Promise(res => {
       const m = UI.modal(`<h2>Partida en línea</h2><div class="msgBody"><div class="small">${intro}</div>${rows}
-        <div class="muted small">Los turnos de la IA los juega el navegador de quien acaba de terminar. En un combate entre dos jugadores, el que defiende lucha en automático.</div></div>
+        <div class="muted small">Nada se juega por nadie: la partida espera el turno de cada jugador, y dos jugadores solo combaten si los dos la tienen abierta. Los turnos de la IA los juega el navegador de quien acaba de terminar.</div></div>
         <div class="btnRow"><button class="primary" data-i="ok">${first ? 'Empezar' : 'Cerrar'}</button></div>`, { cls: 'small invModal', onClose: () => res() });
       m.box.querySelector('[data-i=ok]').onclick = () => m.close();
       m.box.querySelectorAll('[data-copy]').forEach(b => {
@@ -366,13 +415,13 @@ const Online = {
     const list = this.list();
     if (!list.length || !Net.server) { box.innerHTML = ''; return; }
     box.innerHTML = `<h3>Partidas en línea</h3>` + list.map((e, i) => `<div class="saveRow" data-i="${i}">
-      <div class="sMain"><b>${U.esc(e.title || e.id)}</b><div class="muted small" data-st>Consultando…</div></div><div class="sPls" data-pl></div>
+      <div class="sMain"><b>${U.esc(e.title || e.id)}</b><div class="small">como <span data-who>${U.esc(e.name || (D.PLAYER_COLORS[e.seat] || {}).name || '?')}</span></div><div class="muted small" data-st>Consultando…</div></div><div class="sPls" data-pl></div>
       <button class="mini primary" data-act="go">Entrar</button><button class="mini" data-act="forget" data-tip="Quitar de esta lista (la partida sigue en el servidor y el enlace sigue valiendo)">✕</button></div>`).join('');
     box.onclick = e => {
       const b = e.target.closest('[data-act]'), row = e.target.closest('[data-i]');
       if (!b || !row) return;
       const it = list[+row.dataset.i];
-      if (b.dataset.act === 'forget') { this.forget(it.id); this.menuList(box); return; }
+      if (b.dataset.act === 'forget') { this.forget(it.id, it.seat); this.menuList(box); return; }
       b.disabled = true;
       this.join(it.id, it.token).catch(er => { b.disabled = false; UI.msg('Partida en línea', `No se pudo entrar: ${U.esc(er.message)}`); });
     };
@@ -381,6 +430,7 @@ const Online = {
       try {
         const { meta } = await Net.req('GET', `api/games/${encodeURIComponent(it.id)}/info?t=${encodeURIComponent(it.token)}`);
         const me = meta.players[meta.seat], cur = meta.players[meta.cur];
+        if (me) row.querySelector('[data-who]').innerHTML = `<span class="pdot" style="background:${me.color}"></span><b>${U.esc(me.name)}</b>`;
         let st;
         if (meta.over) {
           const w = meta.players.filter(p => p.alive);

@@ -1155,8 +1155,9 @@ const UI = {
       <div class="setup">
         <h3>Jugadores</h3>
         ${D.PLAYER_COLORS.map((c, i) => `<div class="pRow"><span class="pdot big" style="background:${c.c}"></span><b>${c.name}</b>
-          <select id="pt${i}"><option value="human">Humano</option><option value="friend" disabled>Amigo (en línea)</option><option value="ai">IA</option><option value="none">—</option></select>
-          <select id="pf${i}">${facOpts}</select></div>`).join('')}
+          <select id="pt${i}"><option value="human">Humano</option><option value="friend" disabled>Invitado (en línea)</option><option value="ai">IA</option><option value="none">—</option></select>
+          <select id="pf${i}">${facOpts}</select>
+          <input id="pn${i}" class="pName" maxlength="16" autocomplete="off" spellcheck="false"></div>`).join('')}
         <h3>Mapa</h3>
         <div class="pRow"><label>Tamaño</label><select id="mSize">${[[36, 'Pequeño'], [48, 'Mediano'], [64, 'Grande'], [96, 'Enorme'], [128, 'Gigante']].map(([n, t]) => `<option value="${n}" ${n === (this.prefs.mSize || 48) ? 'selected' : ''}>${t} (${n}×${n})</option>`).join('')}</select>
           <label>Dificultad</label><select id="mDiff">${D.DIFFICULTY.map((t, i) => `<option value="${i}" ${i === (this.prefs.mDiff ?? 1) ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -1193,13 +1194,25 @@ const UI = {
           <li><b>Información en combate:</b> pasa el ratón sobre una tropa para ver su vida, velocidad y atributos; clic derecho la deja fija. Al apuntar a un enemigo verás el daño estimado; con la confirmación activada, el primer clic marca el objetivo y el segundo ataca.</li>
           <li><b>Victoria:</b> elimina a todos los rivales (sin castillos ni héroes).</li>
           <li><b>Partidas guardadas:</b> «Guardar» pide un nombre (con un nombre que ya existe, se sobrescribe). Cada partida tiene además su propio autoguardado, que se pone al día durante el turno. Todas están en «Partidas guardadas»; con el servidor del juego, se guardan en él.</li>
-          <li><b>En línea:</b> con el juego abierto desde su servidor, pon a tus amigos como «Amigo (en línea)» y envía a cada uno su enlace. Cada cual juega su turno desde su navegador; la partida se guarda sola en el servidor y aparece en el menú, en «Partidas en línea».</li>
+          <li><b>En línea:</b> con el juego abierto desde su servidor, pon a cada amigo como «Invitado (en línea)», escribe su nombre y, al crear la partida, envíale su enlace: es personal y entra siempre como ese jugador. La partida espera a cada uno. Cada cual juega su turno desde su navegador; la partida se guarda sola en el servidor y aparece en el menú, en «Partidas en línea».</li>
           <li><b>Atajos:</b> E fin de turno · N siguiente héroe · H ficha · B hechizos · C castillos · Esc borrar ruta · G rejilla · flechas, arrastrar o llevar el ratón al borde de la pantalla para desplazar el mapa · rueda del ratón o + y − para acercar o alejar.</li>
         </ul>
       </details>
     </div>`;
     defaults.forEach((d, i) => { document.getElementById('pt' + i).value = d; });
     const $ = id => document.getElementById(id);
+    $('pn0').value = this.prefs.myName || '';
+    // nombre: para los humanos y los invitados (a los invitados hay que ponérselo)
+    const names = () => {
+      const online = [0, 1, 2, 3].some(i => $('pt' + i).value === 'friend');
+      for (let i = 0; i < 4; i++) {
+        const t = $('pt' + i).value, inp = $('pn' + i);
+        inp.classList.toggle('hidden', t !== 'human' && t !== 'friend');
+        inp.placeholder = t === 'friend' ? 'Nombre del invitado' : online ? 'Tu nombre' : 'Nombre (opcional)';
+      }
+    };
+    for (let i = 0; i < 4; i++) $('pn' + i).onchange = e => { e.target.value = U.cleanName(e.target.value); };
+    names();
     if (canResume) $('mResume').onclick = () => { if (G.online) return Online.rejoin(); this.showGame(); this.refresh(); };
     $('mFast').onchange = e => { this.prefs.cbFast = e.target.checked; this.savePrefs(); };
     $('mAnim').onchange = e => { this.prefs.anim = e.target.checked; Art.setAnim(this.prefs.anim); this.savePrefs(); };
@@ -1207,7 +1220,10 @@ const UI = {
     let rollSeed = (Math.random() * 1e9) >>> 0, pvTimer = null;
     const readPlayers = () => {
       const ps = [];
-      for (let i = 0; i < 4; i++) { const t = $('pt' + i).value; if (t !== 'none') ps.push({ type: t, fac: +$('pf' + i).value }); }
+      for (let i = 0; i < 4; i++) {
+        const t = $('pt' + i).value;
+        if (t !== 'none') ps.push({ type: t, fac: +$('pf' + i).value, name: t === 'human' || t === 'friend' ? U.cleanName($('pn' + i).value) : '' });
+      }
       return ps;
     };
     const curSeed = () => {
@@ -1251,7 +1267,7 @@ const UI = {
     $('mDiff').onchange = () => { this.prefs.mDiff = +$('mDiff').value; this.savePrefs(); };
     $('mSeed').oninput = preview;
     $('mReroll').onclick = () => { $('mSeed').value = ''; rollSeed = (Math.random() * 1e9) >>> 0; preview(); };
-    for (let i = 0; i < 4; i++) { $('pt' + i).onchange = preview; $('pf' + i).onchange = preview; }
+    for (let i = 0; i < 4; i++) { $('pt' + i).onchange = () => { names(); preview(); }; $('pf' + i).onchange = preview; }
     preview();
     $('mConfirm').onchange = e => { this.prefs.cbConfirm = e.target.checked; this.savePrefs(); };
     $('mSaves').onclick = () => Saves.dialog(false);
@@ -1259,10 +1275,15 @@ const UI = {
       const st = setupNow();
       if (st.players.length < 2) return this.msg('Jugadores', 'Necesitas al menos dos jugadores.');
       if (!st.players.some(p => p.type === 'human')) return this.msg('Jugadores', 'Necesitas al menos un jugador humano.');
+      if (st.players.some(p => p.type === 'friend' && !p.name)) return this.msg('Partida en línea', 'Escribe el nombre de cada invitado: su enlace le hará entrar siempre con ese nombre.');
+      const finalNames = st.players.map((p, i) => (p.name || D.PLAYER_COLORS[i].name).toLowerCase());
+      if (new Set(finalNames).size !== finalNames.length) return this.msg('Jugadores', 'Dos jugadores no pueden llamarse igual.');
+      const first = st.players.find(p => p.type === 'human');
+      if (first.name !== (this.prefs.myName || '')) { this.prefs.myName = first.name; this.savePrefs(); }
       if (st.players.some(p => p.type === 'friend')) {
         // partida en línea: «Humano» es solo el anfitrión; cada amigo juega desde su navegador
         if (!Net.server) return this.msg('Partida en línea', 'Para jugar en línea hay que abrir el juego desde su servidor (el contenedor). Así abierto solo se puede jugar en esta pantalla.');
-        if (st.players.filter(p => p.type === 'human').length !== 1) return this.msg('Partida en línea', 'En una partida en línea, «Humano» eres solo tú: tus amigos van como «Amigo (en línea)» y cada uno juega desde su navegador.');
+        if (st.players.filter(p => p.type === 'human').length !== 1) return this.msg('Partida en línea', 'En una partida en línea, «Humano» eres solo tú: tus amigos van como «Invitado (en línea)» y cada uno juega desde su navegador.');
         if (Net.locked && !(await Net.askKey())) return;
         st.online = true;
         st.host = st.players.findIndex(p => p.type === 'human');
