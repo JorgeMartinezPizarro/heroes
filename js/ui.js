@@ -1164,6 +1164,7 @@ const UI = {
               <select id="pt${i}"><option value="human">Humano</option><option value="friend" disabled>Invitado (en línea)</option><option value="ai">IA</option><option value="none">—</option></select></div>
             <div class="pcBody"><select id="pf${i}">${facOpts}</select>
               <input id="pn${i}" class="pName" maxlength="16" autocomplete="off" spellcheck="false"><span id="pq${i}" class="pNote muted small hidden">elegirá su nombre al abrir su invitación</span></div>
+            <div class="pcLink hidden" id="pl${i}" data-tip="Mándale este enlace: no necesita tener el juego abierto. Al abrirlo elige su nombre; si aún no has creado la partida, espera y entra solo en cuanto pulses «Nueva partida»."><span class="pcLinkLbl">Invitación</span><input readonly id="pli${i}" aria-label="Enlace de invitación"><button class="mini primary" data-copy="${i}">Copiar</button><button class="mini primary hidden" data-share="${i}">Compartir</button></div>
           </div>`).join('')}
           <div class="mOpts">
             <label><input type="checkbox" id="mFast" ${this.prefs.cbFast ? 'checked' : ''}> Animaciones de combate rápidas</label>
@@ -1209,7 +1210,7 @@ const UI = {
           <li><b>Información en combate:</b> pasa el ratón sobre una tropa para ver su vida, velocidad y atributos; clic derecho la deja fija. Al apuntar a un enemigo verás el daño estimado; con la confirmación activada, el primer clic marca el objetivo y el segundo ataca.</li>
           <li><b>Victoria:</b> elimina a todos los rivales (sin castillos ni héroes).</li>
           <li><b>Partidas guardadas:</b> «Guardar» pide un nombre (con un nombre que ya existe, se sobrescribe). Cada partida tiene además su propio autoguardado, que se pone al día durante el turno. Todas están en «Partidas guardadas»; con el servidor del juego, se guardan en él.</li>
-          <li><b>En línea:</b> con el juego abierto desde su servidor, pon a cada amigo como «Invitado (en línea)». Al crear la partida tendrás una invitación para cada uno: cópiala o compártela. Quien la abre elige su nombre y queda como ese jugador para toda la partida. Las invitaciones quedan en el menú, en «Partidas en línea». Cada cual juega su turno desde su navegador; la partida espera a cada uno y se guarda sola en el servidor: se puede seguir otro día.</li>
+          <li><b>En línea:</b> con el juego abierto desde su servidor, pon a cada amigo como «Invitado (en línea)». Su tarjeta muestra al momento su invitación (un enlace): cópiala o compártela, sin esperar a crear la partida. Si la abre antes, elige su nombre y entra solo en cuanto pulses «Nueva partida». Quien la abre elige su nombre y queda como ese jugador para toda la partida. Las invitaciones quedan en el menú, en «Partidas en línea». Cada cual juega su turno desde su navegador; la partida espera a cada uno y se guarda sola en el servidor: se puede seguir otro día.</li>
           <li><b>Atajos:</b> E fin de turno · N siguiente héroe · H ficha · B hechizos · C castillos · Esc borrar ruta · G rejilla · flechas, arrastrar o llevar el ratón al borde de la pantalla para desplazar el mapa · rueda del ratón o + y − para acercar o alejar.</li>
         </ul>
       </details>
@@ -1232,6 +1233,7 @@ const UI = {
       }
     };
     // nombre: el tuyo (y el de otros humanos en esta pantalla); cada invitado elige el suyo al abrir su invitación
+    const hostName = () => { const h = [0, 1, 2, 3].find(i => $('pt' + i).value === 'human'); return h === undefined ? '' : U.cleanName($('pn' + h).value); };
     const names = () => {
       const online = [0, 1, 2, 3].some(i => $('pt' + i).value === 'friend');
       for (let i = 0; i < 4; i++) {
@@ -1239,9 +1241,30 @@ const UI = {
         inp.classList.toggle('hidden', t !== 'human');
         $('pq' + i).classList.toggle('hidden', t !== 'friend');
         inp.placeholder = online ? 'Tu nombre' : 'Nombre (opcional)';
+        // cada invitado tiene ya su enlace: se puede mandar antes de crear la partida
+        $('pl' + i).classList.toggle('hidden', t !== 'friend');
+        if (t === 'friend') $('pli' + i).value = Online.draftLink(i);
+        $('pl' + i).querySelector('[data-share]').classList.toggle('hidden', !Online.canShare());
       }
       paintCards();
+      if (online && Net.server) Online.reserve(hostName(), false).catch(() => {});
     };
+    // mandar una invitación desde la tarjeta: copiar el enlace o compartirlo (en el móvil, WhatsApp, correo...)
+    const sendInvite = async (i, how, b) => {
+      const inp = $('pli' + i), color = $('pc' + i).querySelector('.pcColor').textContent;
+      if (how === 'copy') {
+        const ok = await Net.copy(inp.value, inp);
+        b.textContent = ok ? '¡Copiado!' : 'Cópialo a mano';
+        inp.select();
+      } else if (!(await Online.share(inp.value, `${hostName() || 'Un amigo'} te invita a una partida de Reinos y Héroes: jugarás con ${color}.`))) b.textContent = 'Usa «Copiar»';
+      setTimeout(() => { b.textContent = how === 'copy' ? 'Copiar' : 'Compartir'; }, 2500);
+      Online.reserve(hostName(), true).catch(e => this.msg('Partida en línea', `No se pudo apuntar la partida en el servidor: ${U.esc(e.message)}`));
+    };
+    for (let i = 0; i < 4; i++) {
+      $('pli' + i).onclick = e => e.target.select();
+      $('pl' + i).querySelector('[data-copy]').onclick = e => sendInvite(i, 'copy', e.currentTarget);
+      $('pl' + i).querySelector('[data-share]').onclick = e => sendInvite(i, 'share', e.currentTarget);
+    }
     for (let i = 0; i < 4; i++) $('pn' + i).onchange = e => { e.target.value = U.cleanName(e.target.value); };
     names();
     if (canResume) $('mResume').onclick = () => { if (G.online) return Online.rejoin(); this.showGame(); this.refresh(); };
@@ -1319,6 +1342,15 @@ const UI = {
         if (Net.locked && !(await Net.askKey())) return;
         st.online = true;
         st.host = st.players.findIndex(p => p.type === 'human');
+        // las invitaciones de las tarjetas (puede que ya enviadas): cada una, para el jugador que sale de su tarjeta
+        const tokens = {};
+        for (let i = 0, k = 0; i < 4; i++) {
+          const t = $('pt' + i).value;
+          if (t === 'none') continue;
+          if (t === 'friend') tokens[k] = Online.draftToken(i);
+          k++;
+        }
+        st.invite = { id: Online.draft().id, tokens };
         for (const p of st.players) if (p.type === 'friend') p.type = 'human';
       }
       this.startGame(st);
@@ -1371,7 +1403,7 @@ const UI = {
     Game.newGame(setup);
     if (setup.online) {
       Game.viewer = setup.host;
-      try { await Online.create(); } catch (e) {
+      try { await Online.create(setup.invite); } catch (e) {
         G = prevG;
         if (G) Game.rebuildIndex();
         this.showMenu();

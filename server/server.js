@@ -245,11 +245,46 @@ async function deleteSave(req, res, id) {
 
 /* ---------- Partidas en línea ---------- */
 const gameDir = id => path.join(DATA, 'games', id);
+const GAME_ID = /^[a-z0-9]{8,32}$/;
+/* Partida reservada: el anfitrión ya ha mandado invitaciones desde el menú, pero aún no la ha creado */
+const reservedFile = id => path.join(DATA, 'reserved', id + '.json');
+const MAX_RESERVED = 1000, RESERVE_DAYS = 14;
 async function gameMeta(id) {
-  if (!/^[a-z0-9]{8,32}$/.test(id)) fail(404, 'Partida no encontrada.');
+  if (!GAME_ID.test(id)) fail(404, 'Partida no encontrada.');
   const m = await readJson(path.join(gameDir(id), 'meta.json'));
-  if (!m) fail(404, 'Partida no encontrada: puede que se haya borrado.');
+  if (!m) {
+    const r = await readJson(reservedFile(id));
+    if (r) fail(404, 'La partida aún no ha empezado: quien te invitó la está preparando.', { code: 'pending', host: r.host || '' });
+    fail(404, 'Partida no encontrada: puede que se haya borrado.');
+  }
   return m;
+}
+/* ¿Ha empezado ya una partida reservada? (para quien espera con su invitación) */
+async function reserveStatus(req, res, id) {
+  if (!GAME_ID.test(id)) fail(404, 'Partida no encontrada.');
+  if (await readJson(path.join(gameDir(id), 'meta.json'))) return json(req, res, 200, { started: true });
+  const r = await readJson(reservedFile(id));
+  return json(req, res, 200, { started: false, pending: !!r, host: r ? r.host || '' : '' });
+}
+/* Reservar el identificador de una partida (y decir quién invita) para que sus enlaces valgan desde ya */
+async function reserveGame(req, res) {
+  needAuth(req);
+  const cid = clientId(req), b = await readJsonBody(req);
+  const id = String((b && b.id) || '');
+  if (!GAME_ID.test(id)) fail(400, 'Identificador de partida no válido.');
+  return withLock('game:' + id, async () => {
+    if (await readJson(path.join(gameDir(id), 'meta.json'))) fail(409, 'Esa partida ya existe.', { code: 'exists' });
+    const prev = await readJson(reservedFile(id));
+    if (prev && prev.cid !== cid) fail(409, 'Ese identificador de partida es de otro navegador.', { code: 'taken' });
+    if (!prev) {
+      let n = 0;
+      try { n = (await fsp.readdir(path.join(DATA, 'reserved'))).length; } catch (e) { /* vacío */ }
+      if (n >= MAX_RESERVED) fail(503, 'El servidor tiene demasiadas partidas a medio preparar.');
+    }
+    await fsp.mkdir(path.join(DATA, 'reserved'), { recursive: true });
+    await writeAtomic(reservedFile(id), JSON.stringify({ id, cid, host: cleanName(b.host), at: Date.now() }));
+    return json(req, res, 200, { ok: true });
+  });
 }
 function seatOf(meta, tok) {
   const s = tok && meta.seats.find(x => safeEq(x.token, tok));
@@ -315,23 +350,41 @@ async function createGame(req, res) {
   let n = 0;
   try { n = (await fsp.readdir(path.join(DATA, 'games'))).length; } catch (e) { /* vacío */ }
   if (n >= MAX_GAMES) fail(503, 'El servidor ya tiene demasiadas partidas en línea.');
-  const id = rid(10);
+  // partida reservada desde el menú: sus invitaciones ya se han enviado, así que valen su identificador y sus códigos
+  let id = rid(10);
+  const toks = {};
+  if (b.id != null) {
+    id = String(b.id);
+    if (!GAME_ID.test(id)) fail(400, 'Identificador de partida no válido.');
+    const r = await readJson(reservedFile(id));
+    if (r && r.cid !== clientId(req)) fail(409, 'Ese identificador de partida es de otro navegador.', { code: 'taken' });
+    for (const [k, v] of Object.entries(b.tokens || {})) {
+      const idx = Number(k);
+      if (!seats.includes(idx) || idx === host || !/^[A-Za-z0-9_-]{24}$/.test(String(v))) fail(400, 'Invitaciones no válidas.');
+      toks[idx] = String(v);
+    }
+    if (new Set(Object.values(toks)).size !== Object.keys(toks).length) fail(400, 'Invitaciones repetidas.');
+  }
   const now = Date.now();
   const meta = Object.assign({
     id, title: String(b.title || 'Partida').slice(0, 80), created: now, updated: now, version: 1, actor: host, host,
     gid: typeof st.gid === 'string' ? st.gid.slice(0, 40) : null,
-    seats: seats.map(idx => ({ idx, name: idx === host ? hostName : null, token: token() })),
+    seats: seats.map(idx => ({ idx, name: idx === host ? hostName : null, token: toks[idx] || token() })),
   }, summary(st));
-  await fsp.mkdir(gameDir(id), { recursive: true });
+  await fsp.mkdir(path.join(DATA, 'games'), { recursive: true });
+  try { await fsp.mkdir(gameDir(id)); } catch (e) { if (e.code === 'EEXIST') fail(409, 'Esa partida ya existe.', { code: 'exists' }); throw e; }
   await writeAtomic(path.join(gameDir(id), 'state.gz'), await gzip(Buffer.from(JSON.stringify(st))));
   await writeAtomic(path.join(gameDir(id), 'meta.json'), JSON.stringify(meta));
+  await fsp.rm(reservedFile(id), { force: true });
   const tokens = {};
   for (const s of meta.seats) tokens[s.idx] = s.token;
   console.log(`partida en línea ${id} creada (${seats.length} asientos humanos)`);
   return json(req, res, 200, { id, tokens, meta: publicMeta(meta, host) });
 }
 async function getGame(req, res, id, tok) {
-  const m = await gameMeta(id);
+  let m;
+  // invitación abierta antes de que exista la partida: no es un error, es esperar
+  try { m = await gameMeta(id); } catch (e) { if (e.extra && e.extra.code === 'pending') return json(req, res, 202, Object.assign({ pending: true }, e.extra)); throw e; }
   const seat = seatOf(m, tok);
   const state = (await gunzip(await fsp.readFile(path.join(gameDir(id), 'state.gz')))).toString('utf8');
   return send(req, res, 200, `{"meta":${JSON.stringify(publicMeta(m, seat))},"state":${state}}`);
@@ -513,6 +566,14 @@ async function cleanup() {
       console.log(`partida en línea ${n} borrada por inactividad`);
     }
   }
+  // reservas que nunca llegaron a ser partida
+  let rs = [];
+  try { rs = await fsp.readdir(path.join(DATA, 'reserved')); } catch (e) { return; }
+  const old = Date.now() - RESERVE_DAYS * 864e5;
+  for (const n of rs) {
+    const r = await readJson(path.join(DATA, 'reserved', n)).catch(() => null);
+    if (!r || r.at < old) await fsp.rm(path.join(DATA, 'reserved', n), { force: true });
+  }
 }
 
 /* ---------- Rutas ---------- */
@@ -522,6 +583,8 @@ async function api(req, res, url) {
   const [a, b, c] = parts;
   if (a === 'ping' && parts.length === 1) return json(req, res, 200, { ok: true, app: 'ryh', locked: !authorized(req) });
   if (a === 'login' && parts.length === 1 && m === 'POST') return login(req, res);
+  if (a === 'reserve' && parts.length === 1 && m === 'POST') return reserveGame(req, res);
+  if (a === 'reserve' && parts.length === 2 && m === 'GET') return reserveStatus(req, res, b);
   if (a === 'saves') {
     if (parts.length === 1 && m === 'GET') { needAuth(req); return json(req, res, 200, { saves: await listSaves(clientId(req)) }); }
     if (parts.length === 1 && m === 'POST') return postSave(req, res);

@@ -359,6 +359,11 @@ input.wide, input[type=range].wide { width: 100%; }
 .pcHead select { flex: 1; min-width: 0; }
 .pcBody select { flex: 0 1 170px; min-width: 0; }
 .pcBody input.pName, .pcBody .pNote { flex: 1 1 0; min-width: 0; max-width: none; }
+/* invitado: su enlace, para mandarlo ya (antes de crear la partida) */
+.pcLink { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 6px; background: rgba(224, 176, 74, .08); border: 1px dashed rgba(224, 176, 74, .45); }
+.pcLinkLbl { flex: none; color: var(--gold); font-family: var(--title); font-size: 15px; }
+.pcLink input { flex: 1; min-width: 0; font-size: 13px; color: var(--gold); cursor: pointer; }
+.pcLink button { flex: none; }
 .mOpts { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding-top: 6px; color: var(--muted); font-family: "Segoe UI", system-ui, sans-serif; font-size: 14px; }
 .mapTop { display: flex; gap: 16px; flex-wrap: wrap; }
 .mapTop label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-family: "Segoe UI", system-ui, sans-serif; }
