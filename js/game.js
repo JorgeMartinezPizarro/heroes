@@ -56,7 +56,8 @@ const Game = {
     G.news[pid] = (G.news[pid] || []).concat(text).slice(-20);
   },
   ownerName(pid) { return pid < 0 ? 'Neutral' : G.players[pid].name; },
-  ownerColor(pid) { return pid < 0 ? D.NEUTRAL_COLOR : G.players[pid].color; },
+  // sin partida (en el menú) vale el color del asiento, que es el mismo que tendrá el jugador
+  ownerColor(pid) { return pid < 0 ? D.NEUTRAL_COLOR : G && G.players[pid] ? G.players[pid].color : (D.PLAYER_COLORS[pid] || {}).c || D.NEUTRAL_COLOR; },
   dateStr() {
     const d = G.day - 1;
     return `Mes ${Math.floor(d / 28) + 1} · Semana ${Math.floor(d / 7) % 4 + 1} · Día ${d % 7 + 1}`;
@@ -635,7 +636,8 @@ const Game = {
   async startLive(h, def, then) {
     const foe = G.players[def.owner];
     if (!Online.present(def.owner)) {
-      if (this.isHuman(h.owner)) await UI.msg('Combate en línea', `<div class="center"><b style="color:${foe.color}">${U.esc(foe.name)}</b> no tiene la partida abierta.<br>Contra otro jugador solo se lucha con los dos conectados: inténtalo cuando vuelva.</div>`);
+      const why = Online.pendingSeat(def.owner) ? 'aún no ha aceptado su invitación' : 'no tiene la partida abierta';
+      if (this.isHuman(h.owner)) await UI.msg('Combate en línea', `<div class="center"><b style="color:${foe.color}">${U.esc(foe.name)}</b> ${why}.<br>Contra otro jugador solo se lucha con los dos conectados: inténtalo cuando entre.</div>`);
       return { attackerWon: false, handled: true };
     }
     const terrain = G.terrain[this.idx(h.x, h.y)];
@@ -884,6 +886,8 @@ const Game = {
     if (p.type === 'human') {
       await UI.humanTurn(p);
     } else {
+      // en línea, el turno de la IA queda guardado al empezar: si este navegador se cierra a mitad, lo sigue otro jugador
+      if (G.online && Online.id) await Online.push();
       this.aiTurn = true;
       UI.aiTurn(p);
       try { await AI.turn(p); } catch (e) { console.error('Error en la IA', e); }

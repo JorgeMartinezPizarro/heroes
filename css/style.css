@@ -330,8 +330,74 @@ input.wide, input[type=range].wide { width: 100%; }
 .pRow b { width: 64px; }
 .pRow select { min-width: 120px; }
 .pRow input.pName { flex: 1 1 90px; min-width: 90px; max-width: 180px; }
+.pRow .pNote { flex: 1 1 90px; max-width: 180px; line-height: 1.2; }
 .pRow label { color: var(--muted); }
 .howto { text-align: left; margin-top: 16px; color: #d8d0c0; }
+
+/* Pantalla de inicio a lo ancho (pensada para pantalla grande): jugadores · mapa · partidas */
+.menuBox { width: min(1500px, 100%); margin: auto 0; padding: 18px 26px 20px; }
+.menuHead { margin-bottom: 14px; }
+.menuHead .sub { margin-bottom: 8px; }
+.menuGrid { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(460px, 1.3fr) minmax(320px, .95fr); gap: 18px; align-items: stretch; text-align: left; }
+.mCard {
+  background: var(--panel2); border: 2px solid var(--ink); box-shadow: inset 2px 2px 0 var(--hi), inset -2px -2px 0 var(--lo);
+  padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.mCard > h3 { margin: 0 0 2px; font-size: 22px; }
+.pCard {
+  display: grid; grid-template-columns: 64px 1fr; column-gap: 10px; row-gap: 6px; align-items: center;
+  padding: 7px 10px 7px 6px; background: var(--deep); border: 2px solid var(--ink); border-left: 6px solid var(--pc); box-shadow: inset 2px 2px 0 var(--lo);
+  transition: opacity .15s;
+}
+.pCard.off { opacity: .45; }
+.pCard.off .pcBody { visibility: hidden; }
+.pcArt { grid-row: 1 / span 2; display: flex; align-items: center; justify-content: center; width: 64px; height: 64px; overflow: hidden; }
+.pcArt img { max-width: 64px; max-height: 64px; width: auto; height: auto; }
+.pcQ { font-family: var(--title); font-size: 40px; color: var(--pc); text-shadow: 3px 3px 0 var(--ink); }
+.pcHead, .pcBody { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pcColor { color: var(--pc); width: 72px; flex: none; font-family: var(--title); font-size: 20px; text-shadow: 2px 2px 0 var(--ink); }
+.pcHead select { flex: 1; min-width: 0; }
+.pcBody select { flex: 0 1 170px; min-width: 0; }
+.pcBody input.pName, .pcBody .pNote { flex: 1 1 0; min-width: 0; max-width: none; }
+.mOpts { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding-top: 6px; color: var(--muted); font-family: "Segoe UI", system-ui, sans-serif; font-size: 14px; }
+.mapTop { display: flex; gap: 16px; flex-wrap: wrap; }
+.mapTop label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-family: "Segoe UI", system-ui, sans-serif; }
+.mMap .genBox { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(220px, 270px); gap: 16px; align-items: start; margin: 0; }
+.mMap .genPrev { min-width: 0; }
+.mMap .genPrev canvas { width: 100%; max-width: 420px; height: auto; aspect-ratio: 1 / 1; box-shadow: 0 0 0 2px var(--ink), 4px 4px 0 rgba(0, 0, 0, .45); }
+.mMap .genOpts { min-width: 0; }
+.mMap .genOpts select, .mMap .genOpts input { width: 118px; }
+.mMap .btnRow { margin-top: auto; padding-top: 6px; }
+#mStart { width: 100%; font-size: 26px; padding: 12px; }
+.mSideBtns { display: flex; flex-direction: column; gap: 8px; }
+.mSideBtns button { width: 100%; }
+.mSide .onlineBox { margin-top: 2px; }
+.mSide .onlineBox h3 { font-size: 18px; margin-top: 6px; }
+.mSide .saveRow { flex-wrap: wrap; }
+.mSide .saveRow .sMain { flex: 1 1 100%; }
+.mSide .saveRow .sPls { max-width: none; flex: 1; justify-content: flex-start; }
+.mSide #mNet { margin-top: auto; padding-top: 6px; }
+.menuBox .howto { margin-top: 14px; }
+/* en una pantalla grande a pantalla completa, todo un poco más grande */
+@media (min-width: 1840px) and (min-height: 1000px) { .menuBox { zoom: 1.2; } }
+@media (min-width: 2400px) and (min-height: 1300px) { .menuBox { zoom: 1.5; } }
+/* pantalla ancha pero baja (portátil): cabecera más compacta para que quepa todo sin desplazar */
+@media (min-width: 861px) and (max-height: 860px) {
+  #menu { padding-top: 12px; padding-bottom: 12px; }
+  .menuBox { padding-top: 12px; }
+  .menuBanner img { height: 44px; width: auto; }
+  .menuBox h1 { font-size: 34px; }
+  .menuHead { margin-bottom: 10px; }
+  .menuHead .sub { margin-bottom: 4px; }
+}
+@media (max-width: 1280px) {
+  .menuGrid { grid-template-columns: 1fr 1.25fr; }
+  .mSide { grid-column: 1 / -1; }
+}
+@media (max-width: 860px) {
+  .menuGrid { grid-template-columns: 1fr; }
+  .mMap .genBox { grid-template-columns: 1fr; }
+}
 .howto summary { cursor: pointer; color: var(--gold); font-size: 18px; }
 .howto li { margin: 5px 0; }
 
@@ -388,6 +454,8 @@ button.close img.px, button.mini img.px { margin: 0; vertical-align: middle; }
 .warn { color: #ffb4a0; margin: 4px 0; }
 .okTxt { color: var(--green); }
 .turnTxt { color: var(--gold2); }
+.errTxt { color: #ff7a6a; min-height: 1em; }
+.invModal #invName { width: 170px; }
 .svCode { margin-top: 8px; font-size: 14px; }
 .svCode summary { cursor: pointer; color: var(--muted); }
 .svNames { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }

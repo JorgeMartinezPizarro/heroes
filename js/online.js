@@ -1,9 +1,11 @@
 'use strict';
 /* Partidas en línea: cada jugador humano juega desde su navegador con un enlace personal.
-   - Al crear la partida, el anfitrión escribe el nombre de cada invitado y le envía su enlace. La partida fija
-     su identificador y quién es quién: cada enlace lleva un código secreto que entra siempre como ese jugador.
-   - En la barra de direcciones queda solo ?partida=ID (sin el código): copiarla no da la identidad de nadie.
-     Este navegador recuerda con qué jugador entró en cada partida.
+   - Al crear la partida, el anfitrión obtiene una invitación (un enlace) por cada otro jugador, para copiarla
+     o compartirla. Quien la abre elige su nombre: la invitación queda aceptada y el nombre, fijo.
+   - Cada enlace lleva un código secreto que entra siempre como ese jugador. En la barra de direcciones queda
+     solo ?partida=ID (sin el código): copiarla no da la identidad de nadie.
+   - Cada navegador recuerda sus partidas: las que creó (con todas sus invitaciones) y aquellas en las que entró,
+     aunque aún no haya aceptado la invitación. Una partida dura los días que haga falta: se guarda sola.
    El servidor guarda la partida y avisa a todos cuando cambia (Server-Sent Events).
    - Solo sube cambios el jugador al que le toca (el «actor»). Los turnos de la IA los juega el navegador
      de quien acaba de terminar, que sube la partida al llegar al turno del siguiente humano.
@@ -14,6 +16,7 @@ const Online = {
   id: null, token: null, seat: -1, version: 0, actor: -1, gid: null,
   es: null, timer: null, retryT: null, chain: Promise.resolve(), last: null, pushing: 0,
   fetching: false, again: null, presence: [], status: 'ok', links: null, lastJoin: null,
+  seats: [],   // asientos de jugadores: { idx, name } (name null = invitación sin aceptar)
   shownOver: false, shownDead: false,
   bnet: null, inBattle: null, battleDone: null,
 
@@ -34,6 +37,11 @@ const Online = {
     const list = [Object.assign({}, prev, e, { when: Date.now() })].concat(all.filter(x => !same(x))).slice(0, 30);
     try { localStorage.setItem('ryh_online', JSON.stringify(list)); } catch (er) { /* ignorar */ }
   },
+  /* Corrige una entrada sin cambiar su orden ni su fecha */
+  touch(id, seat, patch) {
+    const list = this.list().map(x => x.id === id && x.seat === seat ? Object.assign({}, x, patch) : x);
+    try { localStorage.setItem('ryh_online', JSON.stringify(list)); } catch (er) { /* ignorar */ }
+  },
   forget(id, seat) {
     try { localStorage.setItem('ryh_online', JSON.stringify(this.list().filter(x => !(x.id === id && x.seat === seat)))); } catch (e) { /* ignorar */ }
   },
@@ -44,44 +52,109 @@ const Online = {
     return null;
   },
 
+  pendingSeat(idx) { const s = this.seats.find(x => x.idx === idx); return !!s && s.name === null; },
+  /* Copiar o compartir (en el móvil, el menú de compartir del sistema) */
+  canShare() { return typeof navigator.share === 'function'; },
+  async share(url, text) {
+    try { await navigator.share({ title: 'Reinos y Héroes', text, url }); return true; } catch (e) { return e && e.name === 'AbortError'; }
+  },
+
   /* ---------- Crear, entrar y salir ---------- */
   async create() {
     G.online = true;
     const host = Game.viewer;
     const seats = G.players.filter(p => p.type === 'human').map(p => p.idx);
-    const title = `${G.players.map(p => p.name).join(', ')} · ${G.w}×${G.h}`;
+    const title = `Partida de ${G.players[host].name} · ${G.w}×${G.h}`;
     const head = JSON.stringify({ title, seats, host });
     const r = await Net.req('POST', 'api/games', head.slice(0, -1) + ',"state":' + JSON.stringify(G) + '}');
     const links = {};
     for (const s of seats) links[s] = this.url(r.id, r.tokens[s]);
     this.attach(r.id, r.tokens[host], r.meta);
     this.links = links;
-    this.remember({ id: r.id, token: r.tokens[host], seat: host, name: G.players[host].name, title, links });
+    this.remember({ id: r.id, token: r.tokens[host], seat: host, name: G.players[host].name, title, links, host: true });
   },
-  /* Entra con un enlace personal (o con el que este navegador recuerda) */
+  /* Entra con un enlace personal (o con el que este navegador recuerda). Si es una invitación sin aceptar,
+     lo primero es elegir el nombre; sin él no se entra (queda en el menú, para aceptarla más tarde) */
   async join(id, tok) {
     const r = await Net.req('GET', `api/games/${encodeURIComponent(id)}?t=${encodeURIComponent(tok)}`);
     const known = this.list().find(x => x.id === id && x.token === tok);
+    const mine = r.meta.seats.find(s => s.idx === r.meta.seat);
+    this.remember({ id, token: tok, seat: r.meta.seat, name: mine ? mine.name : (r.state.players[r.meta.seat] || {}).name, title: r.meta.title });
+    let accepted = false;
+    if (mine && mine.name === null) {
+      const meta = await this.accept(id, tok, r.meta, r.state);
+      if (!meta) {
+        if (!this.id) { try { history.replaceState(null, '', location.pathname); } catch (e) { /* file:// */ } }
+        if (UI.inMenu) this.menuList(document.getElementById('mOnline'));
+        return;
+      }
+      r.meta = meta; accepted = true;
+      this.remember({ id, token: tok, seat: meta.seat, name: (meta.seats.find(s => s.idx === meta.seat) || {}).name });
+    }
     this.attach(id, tok, r.meta);
     this.links = (known && known.links) || null;
-    const me = r.state.players[r.meta.seat] || {};
-    this.remember({ id, token: tok, seat: r.meta.seat, name: me.name, title: r.meta.title });
     UI.closeModals();
     this.apply(r.state, r.meta, true);
     UI.showGame();
     const hs = Game.heroesOf(this.seat), cs = Game.castlesOf(this.seat);
     if (hs.length) R.centerOn(hs[0].x, hs[0].y); else if (cs.length) R.centerOn(cs[0].x, cs[0].y);
     UI.refresh();
-    // la primera vez que este navegador abre el enlace: quién eres y cómo volver
-    if (!known) await this.welcome(r.meta);
+    // la primera vez que este navegador abre un enlace ya aceptado: quién eres y cómo volver
+    if (!known && !accepted) await this.welcome(r.meta);
     if (this.id === id) await this.resume();
+  },
+  rules() {
+    return `<li>Este navegador recuerda la partida: la tienes en el menú, en «Partidas en línea». Desde otro dispositivo, abre otra vez tu enlace.</li>
+      <li>Nada se juega por ti: tus turnos te esperan, y contra ti solo se combate cuando tienes la partida abierta.</li>
+      <li>La partida se guarda sola en el servidor: se puede dejar y seguir otro día.</li>`;
   },
   welcome(meta) {
     const p = G.players[this.seat], host = meta.host != null && meta.host !== this.seat ? G.players[meta.host] : null;
     return UI.msg('Partida en línea', `<div class="center"><span class="pdot big" style="background:${p.color}"></span> Entras como <b>${U.esc(p.name)}</b> (${D.PLAYER_COLORS[p.idx].name})${host ? `, invitado por <b>${U.esc(host.name)}</b>` : ''}.</div>
-      <ul class="news"><li>Tu enlace es personal: siempre entra como ${U.esc(p.name)}, desde cualquier navegador. No lo compartas.</li>
-      <li>Este navegador recuerda la partida: la tienes en el menú, en «Partidas en línea».</li>
-      <li>Nada se juega por ti: tus turnos te esperan, y contra ti solo se combate cuando tienes la partida abierta.</li></ul>`);
+      <ul class="news"><li>Tu enlace es personal: siempre entra como ${U.esc(p.name)}, desde cualquier navegador. No lo compartas.</li>${this.rules()}</ul>`);
+  },
+  /* Aceptar una invitación: lo primero, el nombre. Devuelve la ficha de la partida ya aceptada, o null */
+  accept(id, tok, meta, state) {
+    const p = state.players[meta.seat] || {}, hostSeat = meta.seats.find(s => s.idx === meta.host);
+    const hostName = hostSeat && hostSeat.name ? hostSeat.name : meta.host != null && state.players[meta.host] ? state.players[meta.host].name : '';
+    const others = state.players.filter(x => x.idx !== meta.seat).map(x => {
+      const s = meta.seats.find(y => y.idx === x.idx);
+      const who = s ? (s.name === null ? '<i>invitación pendiente</i>' : U.esc(s.name)) : `IA (${U.esc(x.name)})`;
+      return `<span class="pdot" style="background:${x.color}"></span>${who}`;
+    }).join(' · ');
+    return new Promise(res => {
+      const m = UI.modal(`<h2>Invitación</h2><div class="msgBody">
+        <div class="center">${hostName ? `<b>${U.esc(hostName)}</b> te invita` : 'Te invitan'} a una partida de Reinos y Héroes.</div>
+        <div class="center">Jugarás con <span class="pdot big" style="background:${p.color}"></span><b>${(D.PLAYER_COLORS[meta.seat] || {}).name || ''}</b> · ${D.FACTIONS[p.fac] ? D.FACTIONS[p.fac].name : ''} · mapa ${state.w}×${state.h}</div>
+        <div class="center small muted">Con ${others}</div>
+        <div class="pRow center"><label for="invName">¿Cómo te llamas?</label><input id="invName" maxlength="16" autocomplete="off" spellcheck="false" value="${U.esc(UI.prefs.myName || '')}"></div>
+        <div class="small muted">Tu nombre queda fijo en esta partida, y este enlace entrará siempre como tú.</div>
+        <div class="small errTxt" id="invErr"></div></div>
+        <div class="btnRow"><button class="primary" data-i="ok">Entrar en la partida</button><button data-i="no">Ahora no</button></div>`,
+      { cls: 'small invModal', onClose: v => res(v || null) });
+      const inp = m.box.querySelector('#invName'), err = m.box.querySelector('#invErr'), ok = m.box.querySelector('[data-i=ok]');
+      const go = async () => {
+        const name = U.cleanName(inp.value);
+        inp.value = name;
+        if (!name) { err.textContent = 'Escribe tu nombre: letras, números, espacios y . _ - (hasta 16).'; inp.focus(); return; }
+        ok.disabled = true; err.textContent = '';
+        try {
+          const c = await Net.req('POST', `api/games/${encodeURIComponent(id)}/claim?t=${encodeURIComponent(tok)}`, { name });
+          if (name !== UI.prefs.myName) { UI.prefs.myName = name; UI.savePrefs(); }
+          m.close(c.meta);
+        } catch (e) {
+          ok.disabled = false;
+          // ya aceptada (desde otra pestaña o dispositivo con este mismo enlace): se entra como quedó
+          if (e.status === 409 && e.data && e.data.code === 'claimed') {
+            try { m.close((await Net.req('GET', `api/games/${encodeURIComponent(id)}/info?t=${encodeURIComponent(tok)}`)).meta); } catch (e2) { err.textContent = e2.message; }
+          } else err.textContent = e.message;
+        }
+      };
+      ok.onclick = go;
+      inp.onkeydown = e => { if (e.key === 'Enter') go(); };
+      m.box.querySelector('[data-i=no]').onclick = () => m.close(null);
+      setTimeout(() => { inp.focus(); inp.select(); }, 0);
+    });
   },
   /* Dirección sin código (?partida=ID): se entra con el jugador que esta pestaña o este navegador recuerdan */
   async open(id) {
@@ -94,8 +167,8 @@ const Online = {
     }
     let pick = mine[0];
     if (mine.length > 1) {
-      const i = await UI.msg('Partida en línea', 'Este navegador ha entrado en esta partida como varios jugadores. ¿Con cuál entras?',
-        mine.map(e => `Como ${U.esc(e.name || D.PLAYER_COLORS[e.seat].name)}`).concat('Cancelar'));
+      const i = await UI.msg('Partida en línea', 'Este navegador tiene varios jugadores de esta partida. ¿Con cuál entras?',
+        mine.map(e => e.name ? `Como ${U.esc(e.name)}` : `Invitación de ${D.PLAYER_COLORS[e.seat].name}`).concat('Cancelar'));
       if (!(i < mine.length)) { try { history.replaceState(null, '', location.pathname); } catch (e) { /* file:// */ } return; }
       pick = mine[i];
     }
@@ -111,6 +184,7 @@ const Online = {
     Object.assign(this, {
       id, token: tok, seat: meta.seat, version: meta.version, actor: meta.actor, last: null, status: 'ok',
       presence: meta.seats.filter(s => s.online).map(s => s.idx), shownOver: false, shownDead: false, gid: G && G.gid,
+      seats: meta.seats.map(s => ({ idx: s.idx, name: s.name === undefined ? undefined : s.name })),
     });
     this.lastJoin = { id, token: tok };
     this.tabToken(id, tok);
@@ -130,6 +204,7 @@ const Online = {
   /* Al menú: sube lo que falte y se desconecta (desde el menú se puede volver) */
   leave() {
     if (!this.id) return;
+    this.remember({ id: this.id, seat: this.seat, token: this.token });   // para «Continuar»
     const p = this.push();
     p.then(() => { if (!UI.inMenu) return; this.detach(); });
     this.renderChip();
@@ -199,7 +274,12 @@ const Online = {
     Game.busy = 0; Game.aiTurn = false;
     Game.viewer = this.seat;
     this.version = meta.version; this.actor = meta.actor; this.gid = G.gid;
-    if (meta.seats) this.presence = meta.seats.filter(s => s.online).map(s => s.idx);
+    if (meta.seats) {
+      this.presence = meta.seats.filter(s => s.online).map(s => s.idx);
+      this.seats = meta.seats.map(s => ({ idx: s.idx, name: s.name }));
+    }
+    // los nombres los fija el servidor (cada invitado elige el suyo al aceptar)
+    for (const s of this.seats) if (typeof s.name === 'string' && G.players[s.idx]) G.players[s.idx].name = s.name;
     this.last = JSON.stringify(G);
     if (UI.sel && UI.sel.type === 'hero' && !Game.heroesOf(this.seat).some(h => h.id === UI.sel.id)) UI.sel = null;
     UI.path = null; UI.pathKey = null;
@@ -275,6 +355,20 @@ const Online = {
       this.presence = parse(e).online || [];
       this.renderChip();
       if (this.actor !== this.seat && G && !G.over && !UI.el.ai.classList.contains('hidden')) this.banner('wait');
+    });
+    // un invitado acepta su invitación: su nombre ya es el de la partida
+    es.addEventListener('seat', e => {
+      const d = parse(e);
+      if (!Number.isInteger(d.idx) || typeof d.name !== 'string') return;
+      const s = this.seats.find(x => x.idx === d.idx);
+      if (s) s.name = d.name; else this.seats.push({ idx: d.idx, name: d.name });
+      if (G && G.online && G.players[d.idx]) {
+        G.players[d.idx].name = d.name;
+        if (d.idx !== this.seat) UI.feed(`${d.name} ha aceptado la invitación: juega con ${D.PLAYER_COLORS[d.idx].name}.`);
+      }
+      this.renderChip();
+      if (this.actor !== this.seat && G && !G.over && !UI.el.ai.classList.contains('hidden')) this.banner('wait');
+      UI.refresh();
     });
     es.addEventListener('bact', e => { const d = parse(e); if (this.bnet && d.bid === this.bnet.bid) this.gotAct(this.bnet, d.seq, d.a); });
     es.onerror = () => {
@@ -356,11 +450,22 @@ const Online = {
     if (kind === 'dead') el.innerHTML = 'Has sido eliminado: puedes seguir mirando la partida.';
     else {
       const p = G.players[G.cur];
-      const on = this.presence.includes(p.idx);
-      el.innerHTML = `<span class="pdot" style="background:${p.color}"></span>Turno de ${U.esc(p.name)} (en línea)${on ? '' : ' · desconectado'}: esperando…`;
+      const on = this.presence.includes(p.idx), runner = G.players[this.actor];
+      el.innerHTML = p.type !== 'human'
+        ? `<span class="pdot" style="background:${p.color}"></span>Turno de ${U.esc(p.name)} (IA)${runner && runner.idx !== this.seat ? `: lo juega el navegador de ${U.esc(runner.name)}` : ''}${runner && !this.presence.includes(runner.idx) && runner.idx !== this.seat ? ' (desconectado: lo seguirá quien entre)' : ''}…`
+        : this.pendingSeat(p.idx)
+        ? `<span class="pdot" style="background:${p.color}"></span>Turno de ${U.esc(p.name)}: su invitación aún no está aceptada. Esperando a que entre…`
+        : `<span class="pdot" style="background:${p.color}"></span>Turno de ${U.esc(p.name)} (en línea)${on ? '' : ' · desconectado'}: esperando…`;
     }
     el.classList.remove('hidden');
     UI.refresh();
+  },
+  /* Estado de un jugador humano: tú, conectado, sin conectar o invitación sin aceptar */
+  seatState(idx, presence, seats, mySeat) {
+    const s = seats.find(x => x.idx === idx);
+    if (s && s.name === null) return { pend: true, txt: '○ invitación sin aceptar', cls: 'muted' };
+    const on = idx === mySeat || presence.includes(idx);
+    return { pend: false, txt: on ? '● conectado' : '○ sin conectar', cls: on ? 'okTxt' : 'muted' };
   },
   renderChip() {
     const el = document.getElementById('netChip');
@@ -372,31 +477,58 @@ const Online = {
     const lbl = { ok: 'En línea', offline: 'Sin conexión', lost: 'Desconectado' }[this.status] || 'En línea';
     el.className = 'st-' + this.status;
     el.innerHTML = `<span class="ncLbl">${lbl}</span>${humans.map(p => `<span class="pdot ${on(p) ? '' : 'off'}" style="background:${p.color}"></span>`).join('')}`;
-    el.dataset.tip = `<b>Partida en línea</b><br>${humans.map(p => `${U.esc(p.name)}${p.idx === this.seat ? ' (tú)' : ''}: ${on(p) ? 'conectado' : 'sin conectar'}`).join('<br>')}<br><span class=muted>Clic: enlaces de la partida</span>`;
+    el.dataset.tip = `<b>Partida en línea</b><br>${humans.map(p => `${U.esc(p.name)}${p.idx === this.seat ? ' (tú)' : ''}: ${this.pendingSeat(p.idx) ? 'invitación sin aceptar' : on(p) ? 'conectado' : 'sin conectar'}`).join('<br>')}<br><span class=muted>Clic: jugadores e invitaciones</span>`;
     el.onclick = () => this.dialog(false);
   },
-  /* Invitaciones (el anfitrión ve el enlace de cada invitado), tu enlace y quién está conectado */
+  /* En una partida en línea, «Guardar» no hace falta: se guarda sola. Se sube lo pendiente y se explica */
+  async saveNow() {
+    if (this.actor === this.seat && G && G.cur === this.seat && !Game.busy && !Game.aiTurn) await this.push();
+    await UI.msg('Partida en línea', this.status === 'ok'
+      ? 'La partida está guardada en el servidor: se guarda sola con cada cambio.<br>Podéis dejarla y seguirla otro día: está en el menú, en «Partidas en línea» (y cada jugador vuelve también con su enlace).'
+      : 'Ahora mismo no hay conexión con el servidor: la partida se guardará en cuanto vuelva.');
+  },
+  /* Jugadores e invitaciones de la partida en curso */
   dialog(first) {
-    const humans = G.players.filter(p => p.type === 'human');
-    // primero los invitados, al final tú
-    humans.sort((a, b) => (a.idx === this.seat) - (b.idx === this.seat));
+    const mine = this.list().find(e => e.id === this.id && e.seat === this.seat);
+    return this.invites({
+      first, players: G.players, seats: this.seats, presence: this.presence, mySeat: this.seat, here: true,
+      myLink: this.url(this.id, this.token), links: this.links || (mine && mine.links) || null,
+    });
+  },
+  /* Invitaciones de una partida que creé, desde el menú (sin entrar en ella) */
+  async invitesFor(e) {
+    const { meta } = await Net.req('GET', `api/games/${encodeURIComponent(e.id)}/info?t=${encodeURIComponent(e.token)}`);
+    return this.invites({
+      first: false, players: meta.players, seats: meta.seats, presence: meta.seats.filter(s => s.online).map(s => s.idx),
+      mySeat: meta.seat, myLink: this.url(e.id, e.token), links: e.links || null, title: e.title,
+    });
+  },
+  /* Ventana de invitaciones: una por jugador, para copiar o compartir. El anfitrión las guarda todas */
+  invites(o) {
+    const humans = o.players.filter(p => o.seats.some(s => s.idx === p.idx) || p.type === 'human');
+    humans.sort((a, b) => (a.idx === o.mySeat) - (b.idx === o.mySeat));   // primero los invitados, al final tú
+    const hostName = (o.players[o.mySeat] || {}).name || '';
+    const share = this.canShare();
+    const texts = {};
     const rows = humans.map(p => {
-      const me = p.idx === this.seat;
-      const link = me ? this.url(this.id, this.token) : this.links && this.links[p.idx];
-      const on = me || this.presence.includes(p.idx);
-      const lbl = me ? 'Tu enlace: con él vuelves a la partida desde cualquier navegador. No lo compartas: quien lo abra juega como tú.'
-        : `Envía este enlace a <b>${U.esc(p.name)}</b>: entrará siempre como ${U.esc(p.name)}.`;
-      return `<div class="invRow"><div><span class="pdot big" style="background:${p.color}"></span><b>${U.esc(p.name)}</b> <span class="muted small">${D.PLAYER_COLORS[p.idx].name}${me ? ' · tú' : ''}</span>
-        <span class="small ${on ? 'okTxt' : 'muted'}">${on ? '● conectado' : '○ sin conectar'}</span></div>
-        ${link ? `<div class="muted small">${lbl}</div><div class="pRow"><input readonly class="wide" value="${U.esc(link)}" data-link="${p.idx}"><button class="mini" data-copy="${p.idx}">Copiar</button></div>` : ''}</div>`;
+      const me = p.idx === o.mySeat, st = this.seatState(p.idx, o.presence, o.seats, o.here ? o.mySeat : -1);
+      const link = me ? o.myLink : o.links && o.links[p.idx];
+      const color = D.PLAYER_COLORS[p.idx].name;
+      const lbl = me ? 'Tu enlace: con él vuelves a la partida desde cualquier dispositivo. No lo compartas: quien lo abra juega como tú.'
+        : st.pend ? `Invitación para jugar con ${color}: quien la abra elegirá su nombre y será ${color} toda la partida.`
+          : `Enlace de <b>${U.esc(p.name)}</b>: entra siempre como ${U.esc(p.name)} (por si lo necesita en otro dispositivo).`;
+      texts[p.idx] = me ? `Mi enlace a la partida de Reinos y Héroes` : `${hostName} te invita a una partida de Reinos y Héroes: jugarás con ${color}.`;
+      return `<div class="invRow"><div><span class="pdot big" style="background:${p.color}"></span><b>${st.pend ? 'Invitación' : U.esc(p.name)}</b> <span class="muted small">${color}${me ? ' · tú' : ''}</span>
+        <span class="small ${st.cls}">${st.txt}</span></div>
+        ${link ? `<div class="muted small">${lbl}</div><div class="pRow"><input readonly class="wide" value="${U.esc(link)}" data-link="${p.idx}"><button class="mini" data-copy="${p.idx}">Copiar</button>${share && !me ? `<button class="mini primary" data-share="${p.idx}">Compartir</button>` : ''}</div>` : ''}</div>`;
     }).join('');
-    const intro = first
-      ? 'Invita a cada jugador con su enlace (por chat, correo...). Cada enlace es personal y fijo: quien lo abre entra siempre como ese jugador, con su nombre y su color.'
-      : this.links ? 'Jugadores de la partida y sus enlaces personales.' : 'Jugadores de la partida.';
+    const intro = o.first
+      ? 'Envía a cada jugador su invitación: cópiala o compártela (WhatsApp, correo...). Quien la abra elige su nombre y queda como ese jugador para toda la partida. Estas invitaciones quedan guardadas en este navegador: las tienes en el menú, en «Partidas en línea».'
+      : o.links ? 'Jugadores de la partida y sus invitaciones.' : 'Jugadores de la partida.';
     return new Promise(res => {
-      const m = UI.modal(`<h2>Partida en línea</h2><div class="msgBody"><div class="small">${intro}</div>${rows}
-        <div class="muted small">Nada se juega por nadie: la partida espera el turno de cada jugador, y dos jugadores solo combaten si los dos la tienen abierta. Los turnos de la IA los juega el navegador de quien acaba de terminar.</div></div>
-        <div class="btnRow"><button class="primary" data-i="ok">${first ? 'Empezar' : 'Cerrar'}</button></div>`, { cls: 'small invModal', onClose: () => res() });
+      const m = UI.modal(`<h2>${o.title ? U.esc(o.title) : 'Partida en línea'}</h2><div class="msgBody"><div class="small">${intro}</div>${rows}
+        <div class="muted small">Nada se juega por nadie: la partida espera el turno de cada jugador, y dos jugadores solo combaten si los dos la tienen abierta. Se guarda sola en el servidor: se puede dejar y seguir otro día.</div></div>
+        <div class="btnRow"><button class="primary" data-i="ok">${o.first ? 'Empezar' : 'Cerrar'}</button></div>`, { cls: 'small invModal', onClose: () => res() });
       m.box.querySelector('[data-i=ok]').onclick = () => m.close();
       m.box.querySelectorAll('[data-copy]').forEach(b => {
         b.onclick = async () => {
@@ -406,38 +538,60 @@ const Online = {
           inp.select();
         };
       });
+      m.box.querySelectorAll('[data-share]').forEach(b => {
+        b.onclick = async () => {
+          const inp = m.box.querySelector(`[data-link="${b.dataset.share}"]`);
+          if (!(await this.share(inp.value, texts[b.dataset.share]))) b.textContent = 'Usa «Copiar»';
+        };
+      });
       m.box.querySelectorAll('input[data-link]').forEach(inp => { inp.onclick = () => inp.select(); });
     });
   },
-  /* Lista del menú principal: partidas en línea de este navegador y a quién le toca */
+  /* Lista del menú principal: partidas en línea de este navegador (creadas, aceptadas o por aceptar) y a quién le toca */
   menuList(box) {
     if (!box) return;
     const list = this.list();
-    if (!list.length || !Net.server) { box.innerHTML = ''; return; }
+    if (!Net.server) { box.innerHTML = ''; return; }
+    if (!list.length) {
+      box.innerHTML = `<h3>Partidas en línea</h3><div class="muted small">Aquí aparecerán las partidas en línea que crees (con sus invitaciones) y las invitaciones que abras. Para invitar a alguien, pon a un jugador como «Invitado (en línea)».</div>`;
+      return;
+    }
+    const who = e => e.name ? `como <strong>${U.esc(e.name)}</strong>` : `<strong class="turnTxt">Invitación sin aceptar</strong> (${(D.PLAYER_COLORS[e.seat] || {}).name || '?'})`;
     box.innerHTML = `<h3>Partidas en línea</h3>` + list.map((e, i) => `<div class="saveRow" data-i="${i}">
-      <div class="sMain"><b>${U.esc(e.title || e.id)}</b><div class="small">como <span data-who>${U.esc(e.name || (D.PLAYER_COLORS[e.seat] || {}).name || '?')}</span></div><div class="muted small" data-st>Consultando…</div></div><div class="sPls" data-pl></div>
-      <button class="mini primary" data-act="go">Entrar</button><button class="mini" data-act="forget" data-tip="Quitar de esta lista (la partida sigue en el servidor y el enlace sigue valiendo)">✕</button></div>`).join('');
+      <div class="sMain"><b>${U.esc(e.title || e.id)}</b><div class="small" data-who>${who(e)}</div><div class="muted small" data-st>Consultando…</div></div><div class="sPls" data-pl></div>
+      ${e.links ? `<button class="mini" data-act="inv" data-tip="Invitaciones de la partida, para copiarlas o compartirlas">Invitaciones</button>` : ''}
+      <button class="mini primary" data-act="go">${e.name ? 'Entrar' : 'Aceptar'}</button><button class="mini" data-act="forget" data-tip="Quitar de esta lista (la partida sigue en el servidor y el enlace sigue valiendo)">✕</button></div>`).join('');
     box.onclick = e => {
       const b = e.target.closest('[data-act]'), row = e.target.closest('[data-i]');
       if (!b || !row) return;
       const it = list[+row.dataset.i];
       if (b.dataset.act === 'forget') { this.forget(it.id, it.seat); this.menuList(box); return; }
+      if (b.dataset.act === 'inv') { this.invitesFor(it).catch(er => UI.msg('Partida en línea', U.esc(er.message))); return; }
       b.disabled = true;
-      this.join(it.id, it.token).catch(er => { b.disabled = false; UI.msg('Partida en línea', `No se pudo entrar: ${U.esc(er.message)}`); });
+      this.join(it.id, it.token).then(() => { b.disabled = false; }, er => { b.disabled = false; UI.msg('Partida en línea', `No se pudo entrar: ${U.esc(er.message)}`); });
     };
     list.forEach(async (it, i) => {
       const row = box.querySelector(`[data-i="${i}"]`);
       try {
         const { meta } = await Net.req('GET', `api/games/${encodeURIComponent(it.id)}/info?t=${encodeURIComponent(it.token)}`);
         const me = meta.players[meta.seat], cur = meta.players[meta.cur];
-        if (me) row.querySelector('[data-who]').innerHTML = `<span class="pdot" style="background:${me.color}"></span><b>${U.esc(me.name)}</b>`;
+        const seat = meta.seats.find(s => s.idx === meta.seat), pend = !!seat && seat.name === null;
+        // nombres al día (un invitado puede haber aceptado desde que se guardó la entrada)
+        for (const s of meta.seats) if (typeof s.name === 'string' && meta.players[s.idx]) meta.players[s.idx].name = s.name;
+        if (!pend && me) {
+          row.querySelector('[data-who]').innerHTML = `como <span class="pdot" style="background:${me.color}"></span><strong>${U.esc(me.name)}</strong>`;
+          if (it.name !== me.name) this.touch(it.id, it.seat, { name: me.name });
+        }
+        const waiting = meta.seats.filter(s => s.name === null && s.idx !== meta.seat).length;
         let st;
         if (meta.over) {
           const w = meta.players.filter(p => p.alive);
-          st = w.length === 1 ? (w[0].idx === meta.seat ? '<b class="okTxt">¡Has ganado!</b>' : `Terminada: gana ${U.esc(w[0].name)}`) : 'Terminada';
-        } else if (me && me.alive === false) st = 'Has sido eliminado';
-        else if (meta.actor === meta.seat) st = '<b class="turnTxt">¡Te toca!</b>';
+          st = w.length === 1 ? (w[0].idx === meta.seat ? '<strong class="okTxt">¡Has ganado!</strong>' : `Terminada: gana ${U.esc(w[0].name)}`) : 'Terminada';
+        } else if (pend) st = `Te invita ${U.esc((meta.players[meta.host] || {}).name || '')}: acéptala para jugar`;
+        else if (me && me.alive === false) st = 'Has sido eliminado';
+        else if (meta.actor === meta.seat) st = '<strong class="turnTxt">¡Te toca!</strong>';
         else st = `Turno de ${U.esc(cur.name)}`;
+        if (waiting && !meta.over && it.links) st += ` · ${waiting === 1 ? '1 invitación sin aceptar' : waiting + ' invitaciones sin aceptar'}`;
         row.querySelector('[data-st]').innerHTML = `${st} · día ${meta.day} · ${U.esc(Saves.whenText({ when: meta.updated }))}`;
         row.querySelector('[data-pl]').innerHTML = Saves.playersHtml({ players: meta.players, viewer: meta.seat });
       } catch (er) {

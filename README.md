@@ -9,16 +9,21 @@ Abre `index.html` con doble clic y juega contra la IA o con varios jugadores en 
 Con el servidor del juego (abajo) se añaden dos cosas:
 
 - **Partidas guardadas en el servidor.** «Guardar» pide un nombre; con un nombre que ya existe, se sobrescribe. Cada partida tiene además su propio autoguardado, que se pone al día durante el turno y al cerrar la pestaña. Una pestaña antigua no puede pisar el autoguardado de una partida más avanzada.
-- **Partidas en línea con amigos, por invitación.** En el menú, pon a cada amigo como «Invitado (en línea)» y escribe su nombre. Al crear la partida aparece un enlace para cada invitado: envíaselo. La partida se guarda sola en el servidor y aparece en el menú, en «Partidas en línea».
+- **Partidas en línea con amigos, por invitación.** En el menú, escribe tu nombre y pon a cada amigo como «Invitado (en línea)». Al crear la partida tendrás una invitación (un enlace) para cada uno: cópiala o, en el móvil, compártela. La partida se guarda sola en el servidor y aparece en el menú, en «Partidas en línea».
 
 ### Invitaciones e identidad
 
-- Nadie se une al azar: solo se entra con un enlace de invitación.
-- La partida fija, al crearse, su identificador y quién es quién: el nombre y el color de cada jugador. El servidor rechaza cualquier cambio de esos datos.
-- Cada enlace lleva un código secreto propio y entra siempre como ese jugador, desde cualquier navegador. No hay que compartir el tuyo: quien lo abre juega como tú.
-- En la barra de direcciones solo queda `?partida=ID`, sin el código. Si alguien la copia y la envía, no da la identidad de nadie: sin el enlace personal no se entra.
-- Cada navegador recuerda con qué jugador entró. Recargar o volver desde el menú mantiene la identidad. Si en un mismo navegador se abren los enlaces de dos jugadores de la misma partida, pregunta con cuál entrar.
-- La partida espera siempre a cada jugador: nada se juega por él.
+- Nadie se une al azar: solo se entra con una invitación.
+- Al abrir la invitación, lo primero es elegir el nombre. Con eso la invitación queda aceptada y el nombre, fijo para toda la partida. El navegador lo recuerda para la próxima invitación.
+- Mientras una invitación no se acepta, la partida puede empezar, pero cuando le toca a ese jugador, se le espera.
+- Cada enlace lleva un código secreto propio y entra siempre como ese jugador, desde cualquier navegador. No compartas el tuyo: quien lo abre juega como tú.
+- En la barra de direcciones solo queda `?partida=ID`, sin el código. Si alguien la copia, no entra como nadie: sin la invitación no se entra.
+- Cada navegador recuerda sus partidas en «Partidas en línea»:
+  - Las que creó, con todas sus invitaciones («Invitaciones», para copiarlas o compartirlas otra vez y ver quién las ha aceptado).
+  - Aquellas en las que entró, también las invitaciones que abrió y aún no aceptó («Aceptar»).
+  - «Continuar» lleva a la partida más reciente, guardada o en línea.
+- La partida fija su identificador y quién es quién. El servidor guarda los nombres y rechaza que se cambie un jugador por la IA o se suba otra partida en su lugar.
+- La partida espera siempre a cada jugador: nada se juega por él. Se guarda sola en el servidor («Guardar» lo recuerda), así que se puede dejar y seguir otro día.
 
 Las partidas del servidor van unidas a cada navegador, mediante un código que se ve en «Partidas guardadas». Para ver las mismas partidas en otro navegador, escribe allí ese código.
 

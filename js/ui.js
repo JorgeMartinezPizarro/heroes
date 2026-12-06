@@ -23,7 +23,7 @@ const UI = {
     $('btnHero').onclick = () => { const h = this.selHero(); if (h && this.canAct()) this.openHero(h); };
     $('btnSpells').onclick = () => { const h = this.selHero(); if (h && this.canAct()) this.spellbook(h); };
     $('btnMove').onclick = () => this.doMove();
-    $('btnSave').onclick = () => { if (this.canAct() && !G.online) Saves.saveDialog(); };
+    $('btnSave').onclick = () => { if (G && G.online && Online.id) Online.saveNow(); else if (this.canAct()) Saves.saveDialog(); };
     $('btnLoad').onclick = () => { if (G && !Game.aiTurn && !Game.busy && !this.modalOpen() && !this.combatOpen()) Saves.dialog(true); };
     $('btnMenu').onclick = () => this.showMenu();
     this.el.heroList.onclick = e => {
@@ -63,10 +63,10 @@ const UI = {
   /* ---------- Estado ---------- */
   modalOpen() { return this.modalStack.length > 0; },
   closeModals() { while (this.modalStack.length) this.modalStack[0].close(); },
-  /* En una partida en línea no hay «Guardar»: se guarda sola en el servidor */
+  /* En una partida en línea, «Guardar» explica que se guarda sola en el servidor (y sube lo pendiente) */
   netMode(on) {
     const b = document.getElementById('btnSave');
-    if (b) b.classList.toggle('hidden', !!on);
+    if (b) b.dataset.tip = on ? 'La partida en línea se guarda sola en el servidor: se puede dejar y seguir otro día' : 'Guardar la partida con un nombre';
     Online.renderChip();
   },
   combatOpen() { return !this.el.combat.classList.contains('hidden'); },
@@ -1148,38 +1148,53 @@ const UI = {
     const facOpts = `<option value="-1">Aleatoria</option>` + D.FACTIONS.map((f, i) => `<option value="${i}">${f.name}</option>`).join('');
     const defaults = ['human', 'ai', 'none', 'none'];
     const canResume = G && !G.over && (!G.online || Online.lastJoin);
+    // pantalla ancha: jugadores · mapa · partidas (en pantallas estrechas, las columnas se apilan)
     this.el.menu.innerHTML = `<div class="menuBox">
-      <div class="menuBanner">${D.FACTIONS.map((f, i) => Art.img(Art.castle(i, -1), 2)).join('')}</div><h1>Reinos y Héroes</h1>
-      <div class="sub">Estrategia fantástica por turnos</div>
-      ${canResume ? `<button class="primary big" id="mResume">${Art.uiImg('ui_move', 2)} Volver a la partida</button>` : ''}
-      <div class="setup">
-        <h3>Jugadores</h3>
-        ${D.PLAYER_COLORS.map((c, i) => `<div class="pRow"><span class="pdot big" style="background:${c.c}"></span><b>${c.name}</b>
-          <select id="pt${i}"><option value="human">Humano</option><option value="friend" disabled>Invitado (en línea)</option><option value="ai">IA</option><option value="none">—</option></select>
-          <select id="pf${i}">${facOpts}</select>
-          <input id="pn${i}" class="pName" maxlength="16" autocomplete="off" spellcheck="false"></div>`).join('')}
-        <h3>Mapa</h3>
-        <div class="pRow"><label>Tamaño</label><select id="mSize">${[[36, 'Pequeño'], [48, 'Mediano'], [64, 'Grande'], [96, 'Enorme'], [128, 'Gigante']].map(([n, t]) => `<option value="${n}" ${n === (this.prefs.mSize || 48) ? 'selected' : ''}>${t} (${n}×${n})</option>`).join('')}</select>
-          <label>Dificultad</label><select id="mDiff">${D.DIFFICULTY.map((t, i) => `<option value="${i}" ${i === (this.prefs.mDiff ?? 1) ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-        <div class="genBox">
-          <div class="genOpts">
-            ${Object.entries(MapGen.OPTS).map(([k, o]) => `<label>${o.name}<select data-gen="${k}">${o.labels.map((t, i) => `<option value="${i}" ${i === this.genOpts()[k] ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}
-            <label>Semilla<input id="mSeed" placeholder="aleatoria" size="10"></label>
-            <button id="mReroll" class="mini" data-tip="Genera otro mapa con las mismas opciones">${Art.uiImg('ui_end', 1)} Otro mapa</button>
+      <header class="menuHead">
+        <div class="menuBanner">${D.FACTIONS.map((f, i) => Art.img(Art.castle(i, -1), 2)).join('')}</div><h1>Reinos y Héroes</h1>
+        <div class="sub">Estrategia fantástica por turnos</div>
+        ${canResume ? `<button class="primary big" id="mResume">${Art.uiImg('ui_move', 2)} Volver a la partida</button>` : ''}
+      </header>
+      <div class="menuGrid">
+        <section class="mCard mPlayers">
+          <h3>Jugadores</h3>
+          ${D.PLAYER_COLORS.map((c, i) => `<div class="pCard" id="pc${i}" style="--pc:${c.c}">
+            <div class="pcArt" id="pa${i}"></div>
+            <div class="pcHead"><span class="pcColor">${c.name}</span>
+              <select id="pt${i}"><option value="human">Humano</option><option value="friend" disabled>Invitado (en línea)</option><option value="ai">IA</option><option value="none">—</option></select></div>
+            <div class="pcBody"><select id="pf${i}">${facOpts}</select>
+              <input id="pn${i}" class="pName" maxlength="16" autocomplete="off" spellcheck="false"><span id="pq${i}" class="pNote muted small hidden">elegirá su nombre al abrir su invitación</span></div>
+          </div>`).join('')}
+          <div class="mOpts">
+            <label><input type="checkbox" id="mFast" ${this.prefs.cbFast ? 'checked' : ''}> Animaciones de combate rápidas</label>
+            <label><input type="checkbox" id="mAnim" ${this.prefs.anim !== false ? 'checked' : ''}> Animaciones del mapa</label>
+            <label><input type="checkbox" id="mConfirm" ${this.prefs.cbConfirm ? 'checked' : ''}> Confirmar ataques en combate con un segundo clic</label>
           </div>
-          <div class="genPrev"><canvas id="mPrev"></canvas><div class="muted small" id="mPrevInfo"></div></div>
-        </div>
-        <div class="pRow"><label><input type="checkbox" id="mFast" ${this.prefs.cbFast ? 'checked' : ''}> Animaciones de combate rápidas</label>
-          <label><input type="checkbox" id="mAnim" ${this.prefs.anim !== false ? 'checked' : ''}> Animaciones del mapa</label></div>
-        <div class="pRow"><label><input type="checkbox" id="mConfirm" ${this.prefs.cbConfirm ? 'checked' : ''}> Confirmar ataques en combate con un segundo clic</label></div>
+        </section>
+        <section class="mCard mMap">
+          <h3>Mapa</h3>
+          <div class="mapTop"><label>Tamaño<select id="mSize">${[[36, 'Pequeño'], [48, 'Mediano'], [64, 'Grande'], [96, 'Enorme'], [128, 'Gigante']].map(([n, t]) => `<option value="${n}" ${n === (this.prefs.mSize || 48) ? 'selected' : ''}>${t} (${n}×${n})</option>`).join('')}</select></label>
+            <label>Dificultad<select id="mDiff">${D.DIFFICULTY.map((t, i) => `<option value="${i}" ${i === (this.prefs.mDiff ?? 1) ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+          <div class="genBox">
+            <div class="genPrev"><canvas id="mPrev"></canvas><div class="muted small" id="mPrevInfo"></div></div>
+            <div class="genOpts">
+              ${Object.entries(MapGen.OPTS).map(([k, o]) => `<label>${o.name}<select data-gen="${k}">${o.labels.map((t, i) => `<option value="${i}" ${i === this.genOpts()[k] ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}
+              <label>Semilla<input id="mSeed" placeholder="aleatoria" size="10"></label>
+              <button id="mReroll" class="mini" data-tip="Genera otro mapa con las mismas opciones">${Art.uiImg('ui_end', 1)} Otro mapa</button>
+            </div>
+          </div>
+          <div class="btnRow"><button class="primary big" id="mStart">${Art.uiImg('stat_att', 2)} Nueva partida</button></div>
+        </section>
+        <section class="mCard mSide">
+          <h3>Partidas</h3>
+          <div class="mSideBtns">
+            <button id="mContinue" class="hidden"></button>
+            <button id="mSaves">${Art.uiImg('ui_load', 2)} Partidas guardadas</button>
+          </div>
+          <div id="mOnline" class="onlineBox"></div>
+          <div id="mNet" class="muted small"></div>
+        </section>
       </div>
-      <div class="btnRow"><button class="primary big" id="mStart">${Art.uiImg('stat_att', 2)} Nueva partida</button></div>
-      <div class="btnRow">
-        <button id="mContinue" class="hidden"></button>
-        <button id="mSaves">${Art.uiImg('ui_load', 2)} Partidas guardadas</button>
-      </div>
-      <div id="mOnline" class="onlineBox"></div>
-      <div id="mNet" class="muted small center"></div>
       <details class="howto"><summary>Cómo se juega</summary>
         <ul>
           <li><b>Héroes:</b> clic en un destino para ver la ruta (verde = hoy, rojo = días siguientes) y otro clic (o Espacio) para ir; clic derecho o Esc la borra. El cursor y la información emergente te dicen qué pasará: mover, atacar, recoger, entrar...</li>
@@ -1188,13 +1203,13 @@ const UI = {
           <li><b>Castillos:</b> construye un edificio al día, recluta criaturas de seis niveles, contrata héroes en la taberna y aprende hechizos en el gremio de magos. Las flechas ◀ ▶ de la ficha (o las teclas ← →) pasan al castillo o héroe siguiente.</li>
           <li><b>Guarnición:</b> en la ficha del castillo, clic en el retrato del héroe de visita y luego en el hueco de la guarnición para subirlo: defiende el castillo tras las murallas, las tropas de la guarnición se unen a su ejército y la puerta queda libre para otro héroe o para contratar uno. Para sacarlo, lo mismo al revés.</li>
           <li><b>Mapa:</b> recoge recursos, conquista minas (producen cada día), busca artefactos, cofres, hogueras, carros, molinos, criptas y lugares que mejoran a tus héroes. Los monstruos vigilan las casillas de alrededor: para coger un tesoro vigilado hay que vencer antes a su guardián.</li>
-          <li><b>Generador de mapas:</b> elige tamaño (hasta 128×128), agua, bosques, tesoros, monstruos y castillos neutrales; la vista previa muestra el mapa que se jugará. «Otro mapa» cambia la semilla.</li>
+          <li><b>Generador de mapas:</b> elige tamaño (hasta 128×128), agua, bosques, tesoros, monstruos y castillos neutrales; la vista previa muestra la forma del terreno del mapa que se jugará (los castillos, las minas y los monstruos se descubren jugando). «Otro mapa» cambia la semilla.</li>
           <li><b>Atributos:</b> ${Art.statImg('att', 1)} Fuerza suma ataque a tus criaturas, ${Art.statImg('def', 1)} Defensa suma defensa, ${Art.statImg('int', 1)} Inteligencia da maná y ${Art.statImg('pow', 1)} Potencia hace más fuertes tus hechizos.</li>
           <li><b>Combate:</b> cada tropa actúa según su velocidad. Mueve, ataca (elige el lado del ataque con la posición del ratón), dispara, espera o defiéndete. Tu héroe puede lanzar un hechizo por ronda.</li>
           <li><b>Información en combate:</b> pasa el ratón sobre una tropa para ver su vida, velocidad y atributos; clic derecho la deja fija. Al apuntar a un enemigo verás el daño estimado; con la confirmación activada, el primer clic marca el objetivo y el segundo ataca.</li>
           <li><b>Victoria:</b> elimina a todos los rivales (sin castillos ni héroes).</li>
           <li><b>Partidas guardadas:</b> «Guardar» pide un nombre (con un nombre que ya existe, se sobrescribe). Cada partida tiene además su propio autoguardado, que se pone al día durante el turno. Todas están en «Partidas guardadas»; con el servidor del juego, se guardan en él.</li>
-          <li><b>En línea:</b> con el juego abierto desde su servidor, pon a cada amigo como «Invitado (en línea)», escribe su nombre y, al crear la partida, envíale su enlace: es personal y entra siempre como ese jugador. La partida espera a cada uno. Cada cual juega su turno desde su navegador; la partida se guarda sola en el servidor y aparece en el menú, en «Partidas en línea».</li>
+          <li><b>En línea:</b> con el juego abierto desde su servidor, pon a cada amigo como «Invitado (en línea)». Al crear la partida tendrás una invitación para cada uno: cópiala o compártela. Quien la abre elige su nombre y queda como ese jugador para toda la partida. Las invitaciones quedan en el menú, en «Partidas en línea». Cada cual juega su turno desde su navegador; la partida espera a cada uno y se guarda sola en el servidor: se puede seguir otro día.</li>
           <li><b>Atajos:</b> E fin de turno · N siguiente héroe · H ficha · B hechizos · C castillos · Esc borrar ruta · G rejilla · flechas, arrastrar o llevar el ratón al borde de la pantalla para desplazar el mapa · rueda del ratón o + y − para acercar o alejar.</li>
         </ul>
       </details>
@@ -1202,14 +1217,30 @@ const UI = {
     defaults.forEach((d, i) => { document.getElementById('pt' + i).value = d; });
     const $ = id => document.getElementById(id);
     $('pn0').value = this.prefs.myName || '';
-    // nombre: para los humanos y los invitados (a los invitados hay que ponérselo)
+    // tarjeta de cada jugador: el castillo de su facción con su color (o «?» si es aleatoria); apagada si no juega.
+    // Los jugadores se numeran sin huecos al crear la partida, así que cada tarjeta lleva el color que tendrá de verdad.
+    const paintCards = () => {
+      let k = 0;
+      for (let i = 0; i < 4; i++) {
+        const t = $('pt' + i).value, f = +$('pf' + i).value, on = t !== 'none', c = on ? D.PLAYER_COLORS[k] : null;
+        $('pc' + i).classList.toggle('off', !on);
+        $('pc' + i).style.setProperty('--pc', on ? c.c : '#4a4658');
+        $('pc' + i).querySelector('.pcColor').textContent = on ? c.name : 'Libre';
+        $('pa' + i).innerHTML = f >= 0 ? Art.img(Art.castle(f, on ? k : -1), 2) : '<span class="pcQ">?</span>';
+        $('pa' + i).dataset.tip = f >= 0 ? D.FACTIONS[f].name : 'Facción aleatoria';
+        if (on) k++;
+      }
+    };
+    // nombre: el tuyo (y el de otros humanos en esta pantalla); cada invitado elige el suyo al abrir su invitación
     const names = () => {
       const online = [0, 1, 2, 3].some(i => $('pt' + i).value === 'friend');
       for (let i = 0; i < 4; i++) {
         const t = $('pt' + i).value, inp = $('pn' + i);
-        inp.classList.toggle('hidden', t !== 'human' && t !== 'friend');
-        inp.placeholder = t === 'friend' ? 'Nombre del invitado' : online ? 'Tu nombre' : 'Nombre (opcional)';
+        inp.classList.toggle('hidden', t !== 'human');
+        $('pq' + i).classList.toggle('hidden', t !== 'friend');
+        inp.placeholder = online ? 'Tu nombre' : 'Nombre (opcional)';
       }
+      paintCards();
     };
     for (let i = 0; i < 4; i++) $('pn' + i).onchange = e => { e.target.value = U.cleanName(e.target.value); };
     names();
@@ -1222,7 +1253,7 @@ const UI = {
       const ps = [];
       for (let i = 0; i < 4; i++) {
         const t = $('pt' + i).value;
-        if (t !== 'none') ps.push({ type: t, fac: +$('pf' + i).value, name: t === 'human' || t === 'friend' ? U.cleanName($('pn' + i).value) : '' });
+        if (t !== 'none') ps.push({ type: t, fac: +$('pf' + i).value, name: t === 'human' ? U.cleanName($('pn' + i).value) : '' });
       }
       return ps;
     };
@@ -1255,7 +1286,7 @@ const UI = {
         if (st.players.length < 2) { $('mPrevInfo').textContent = 'Elige al menos dos jugadores.'; return; }
         const t0 = performance.now();
         const g = MapGen.generate(st);
-        MapGen.preview(g, $('mPrev'), Math.max(1, Math.floor(192 / g.w)));
+        MapGen.preview(g, $('mPrev'), Math.max(1, Math.floor(384 / g.w)));
         const n = t => g.objects.filter(o => o.type === t).length;
         $('mPrevInfo').innerHTML = `${g.w}×${g.h} · ${n('castle')} castillos · ${n('mine')} minas · ${n('monster')} monstruos<br>${st.players.map((p, i) => `<span class="pdot" style="background:${D.PLAYER_COLORS[i].c}"></span>${D.FACTIONS[p.fac].name}`).join(' ')}<br><small>semilla ${st.seed} · ${Math.round(performance.now() - t0)} ms</small>`;
       }, 120);
@@ -1267,7 +1298,7 @@ const UI = {
     $('mDiff').onchange = () => { this.prefs.mDiff = +$('mDiff').value; this.savePrefs(); };
     $('mSeed').oninput = preview;
     $('mReroll').onclick = () => { $('mSeed').value = ''; rollSeed = (Math.random() * 1e9) >>> 0; preview(); };
-    for (let i = 0; i < 4; i++) { $('pt' + i).onchange = () => { names(); preview(); }; $('pf' + i).onchange = preview; }
+    for (let i = 0; i < 4; i++) { $('pt' + i).onchange = () => { names(); preview(); }; $('pf' + i).onchange = () => { paintCards(); preview(); }; }
     preview();
     $('mConfirm').onchange = e => { this.prefs.cbConfirm = e.target.checked; this.savePrefs(); };
     $('mSaves').onclick = () => Saves.dialog(false);
@@ -1275,8 +1306,8 @@ const UI = {
       const st = setupNow();
       if (st.players.length < 2) return this.msg('Jugadores', 'Necesitas al menos dos jugadores.');
       if (!st.players.some(p => p.type === 'human')) return this.msg('Jugadores', 'Necesitas al menos un jugador humano.');
-      if (st.players.some(p => p.type === 'friend' && !p.name)) return this.msg('Partida en línea', 'Escribe el nombre de cada invitado: su enlace le hará entrar siempre con ese nombre.');
-      const finalNames = st.players.map((p, i) => (p.name || D.PLAYER_COLORS[i].name).toLowerCase());
+      // los invitados aún no tienen nombre: lo eligen al aceptar (el servidor evita que se repita)
+      const finalNames = st.players.map((p, i) => p.type === 'friend' ? null : (p.name || D.PLAYER_COLORS[i].name).toLowerCase()).filter(Boolean);
       if (new Set(finalNames).size !== finalNames.length) return this.msg('Jugadores', 'Dos jugadores no pueden llamarse igual.');
       const first = st.players.find(p => p.type === 'human');
       if (first.name !== (this.prefs.myName || '')) { this.prefs.myName = first.name; this.savePrefs(); }
@@ -1284,6 +1315,7 @@ const UI = {
         // partida en línea: «Humano» es solo el anfitrión; cada amigo juega desde su navegador
         if (!Net.server) return this.msg('Partida en línea', 'Para jugar en línea hay que abrir el juego desde su servidor (el contenedor). Así abierto solo se puede jugar en esta pantalla.');
         if (st.players.filter(p => p.type === 'human').length !== 1) return this.msg('Partida en línea', 'En una partida en línea, «Humano» eres solo tú: tus amigos van como «Invitado (en línea)» y cada uno juega desde su navegador.');
+        if (!first.name) { $('pn' + [0, 1, 2, 3].find(i => $('pt' + i).value === 'human')).focus(); return this.msg('Partida en línea', 'Escribe tu nombre: así te verán los jugadores que invites.'); }
         if (Net.locked && !(await Net.askKey())) return;
         st.online = true;
         st.host = st.players.findIndex(p => p.type === 'human');
@@ -1306,12 +1338,17 @@ const UI = {
         : 'Conectado al servidor: las partidas se guardan en él y puedes jugar en línea con amigos.';
     if ($('mKey')) $('mKey').onclick = async () => { if (await Net.askKey()) this.menuNet(); };
     Online.menuList($('mOnline'));
-    // «Continuar»: la partida guardada más reciente
+    // «Continuar»: la partida más reciente, guardada o en línea
     const { saves } = await Saves.list();
-    const b = $('mContinue'), s = saves[0];
-    if (!b || !this.inMenu || !s) return;
-    b.innerHTML = `${Art.uiImg('ui_end', 2)} Continuar<br><small>${U.esc(s.name)}${s.info && s.info.date ? ' · ' + U.esc(s.info.date) : ''}</small>`;
+    const b = $('mContinue'), s = saves[0], on = Net.server ? Online.list().find(e => e.name) : null;
+    if (!b || !this.inMenu || (!s && !on)) return;
     b.classList.remove('hidden');
+    if (on && (!s || (on.when || 0) > (s.when || 0))) {
+      b.innerHTML = `${Art.uiImg('ui_end', 2)} Continuar<br><small>En línea · ${U.esc(on.title || on.id)} · como ${U.esc(on.name)}</small>`;
+      b.onclick = () => Online.join(on.id, on.token).catch(e => this.msg('Partida en línea', `No se pudo entrar: ${U.esc(e.message)}`));
+      return;
+    }
+    b.innerHTML = `${Art.uiImg('ui_end', 2)} Continuar<br><small>${U.esc(s.name)}${s.info && s.info.date ? ' · ' + U.esc(s.info.date) : ''}</small>`;
     b.onclick = async () => {
       try { this.loadState(await Saves.get(s)); } catch (e) { this.msg('Error', 'No se pudo cargar: ' + U.esc(e.message)); }
     };

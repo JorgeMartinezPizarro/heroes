@@ -314,6 +314,8 @@ const MapGen = {
   },
 
   /* Miniatura del mapa generado (para el menú): un píxel por casilla, escalado */
+  /* Vista previa del generador: solo la forma del terreno (agua, bosques, montañas). Ni castillos ni caminos
+     (que llevan a ellos), ni minas ni monstruos: dónde está cada cosa se descubre jugando */
   preview(g, cv, scale) {
     const k = scale || Math.max(1, Math.floor(192 / g.w));
     cv.width = g.w * k; cv.height = g.h * k;
@@ -323,20 +325,11 @@ const MapGen = {
       let [rr, gg, bb] = U.rgb(D.TERRAIN[g.terrain[i]].color);
       if (g.obst[i] === 1) { rr *= 0.55; gg *= 0.7; bb *= 0.55; }
       else if (g.obst[i] === 2) { rr = rr * 0.5 + 60; gg = gg * 0.5 + 52; bb = bb * 0.5 + 48; }
-      if (g.road[i]) { rr = 196; gg = 170; bb = 120; }
       img.data[i * 4] = rr; img.data[i * 4 + 1] = gg; img.data[i * 4 + 2] = bb; img.data[i * 4 + 3] = 255;
     }
     const tmp = document.createElement('canvas'); tmp.width = g.w; tmp.height = g.h;
     tmp.getContext('2d').putImageData(img, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(tmp, 0, 0, cv.width, cv.height);
-    for (const o of g.objects) {
-      const col = o.type === 'castle' ? (o.owner >= 0 ? D.PLAYER_COLORS[o.owner].c : D.NEUTRAL_COLOR)
-        : o.type === 'mine' ? '#e8c860' : o.type === 'monster' ? '#e05050' : null;
-      if (!col) continue;
-      const sz = o.type === 'castle' ? 3 : 1;
-      ctx.fillStyle = '#000'; if (o.type === 'castle') ctx.fillRect((o.x - 2) * k, (o.y - 2) * k, 5 * k, 5 * k);
-      ctx.fillStyle = col; ctx.fillRect((o.x - (sz >> 1)) * k, (o.y - (sz >> 1)) * k, sz * k, sz * k);
-    }
   },
 };
