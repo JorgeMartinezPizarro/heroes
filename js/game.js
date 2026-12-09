@@ -205,7 +205,7 @@ const Game = {
     return v;
   },
   /* Muralla, foso y torres: lo que valen de más los defensores de un castillo (con la Ciudadela y el Castillo, algo más) */
-  wallFactor(c) { return c && c.built ? (c.built.fort ? 1.3 : 1) * (c.built.citadel ? 1.1 : 1) * (c.built.castle ? 1.1 : 1) : 1; },
+  wallFactor(c) { return c && c.built && c.built.fort ? 1.3 * (c.built.moat ? 1.1 : 1) * (c.built.citadel ? 1.05 : 1) * (c.built.castle ? 1.1 : 1) : 1; },
   monsterStr(o) { return o.n * D.unitValue(o.cid); },
   threat(myStr, theirStr) {
     const r = myStr / Math.max(1, theirStr);
@@ -416,8 +416,8 @@ const Game = {
       }
       case 'urn': {
         const gold = U.ri(3, 7) * 100;
-        const res = U.pick(['wood', 'ore', 'crystal']);
-        const amt = res === 'crystal' ? U.ri(1, 3) : U.ri(3, 6);
+        const res = D.pickRes();
+        const amt = D.isRare(res) ? U.ri(1, 3) : U.ri(3, 6);
         p.res.gold += gold; p.res[res] += amt;
         this.removeObj(o);
         R.float(o.x, o.y, `+${gold}`, null, Art.trim(Art.spr('ri_gold')));
@@ -447,7 +447,7 @@ const Game = {
       case 'site': return this.visitSite(h, o);
       case 'bank': return this.visitBank(h, o);
       case 'campfire': {
-        const gold = U.ri(4, 6) * 100, res = U.pick(['wood', 'ore', 'crystal']), amt = res === 'crystal' ? U.ri(2, 4) : U.ri(4, 6);
+        const gold = U.ri(4, 6) * 100, res = D.pickRes(), amt = D.isRare(res) ? U.ri(2, 4) : U.ri(4, 6);
         p.res.gold += gold; p.res[res] += amt;
         this.removeObj(o);
         R.float(o.x, o.y, `+${gold}`, null, Art.trim(Art.spr('ri_gold')));
@@ -465,7 +465,7 @@ const Game = {
           return this.note(h, P.name, `<div class="bigIcon">${Art.artImg(art, 5)}</div>Entre los restos hay un artefacto.<br>${D.artTip(art)}`);
         }
         if (o.type === 'wagon' && roll < 0.85) {
-          const res = U.pick(['wood', 'ore', 'crystal']), amt = res === 'crystal' ? U.ri(2, 4) : U.ri(3, 6);
+          const res = D.pickRes(), amt = D.isRare(res) ? U.ri(2, 4) : U.ri(3, 6);
           p.res[res] += amt;
           R.float(o.x, o.y, `+${amt}`, null, Art.trim(Art.spr('ri_' + res)));
           if (human) UI.feed(`Carro abandonado: ${amt} de ${D.RES_NAME[res].toLowerCase()}`);
@@ -525,8 +525,8 @@ const Game = {
         const week = Math.floor((G.day - 1) / 7);
         if (o.week === week) return this.note(h, s.name, 'El molinero ya ha repartido la cosecha de esta semana. Vuelve la semana que viene.');
         o.week = week;
-        const res = U.pick(['wood', 'ore', 'crystal', 'gold']);
-        const amt = res === 'gold' ? U.ri(5, 10) * 100 : res === 'crystal' ? U.ri(2, 4) : U.ri(4, 7);
+        const res = D.pickRes(null, true);
+        const amt = res === 'gold' ? U.ri(5, 10) * 100 : D.isRare(res) ? U.ri(2, 4) : U.ri(4, 7);
         G.players[h.owner].res[res] += amt;
         R.float(o.x, o.y, `+${amt}`, null, Art.trim(Art.spr('ri_' + res)));
         return this.note(h, s.name, `<div class="bigIcon">${Art.img(Art.spr('obj_windmill'), 4)}</div>El molinero te entrega <b>${amt} de ${D.RES_NAME[res].toLowerCase()}</b>.`);
@@ -764,7 +764,8 @@ const Game = {
   /* ---------- Economía ---------- */
   hallGold(c) { return c.built.hall3 ? 2000 : c.built.hall2 ? 1000 : 500; },
   income(pid) {
-    const r = { gold: 0, wood: 0, ore: 0, crystal: 0 };
+    const r = {};
+    for (const k of D.RES) r[k] = 0;
     for (const c of this.castlesOf(pid)) {
       r.gold += this.hallGold(c);
       const sp = D.FACTIONS[c.fac].special;
@@ -799,25 +800,25 @@ const Game = {
     const miss = b.req.filter(r => !c.built[r]);
     if (miss.length) return { ok: false, lock: true, reason: 'Requiere: ' + miss.map(r => D.bName(r, c.fac)).join(', ') };
     if (c.builtToday) return { ok: false, reason: 'Ya has construido hoy en este castillo' };
-    if (!this.afford(G.players[c.owner], b.cost)) return { ok: false, reason: 'Recursos insuficientes' };
+    if (!this.afford(G.players[c.owner], D.bCost(bid, c.fac))) return { ok: false, reason: 'Recursos insuficientes' };
     return { ok: true };
   },
   build(c, bid) {
     const chk = this.canBuild(c, bid);
     if (!chk.ok) return false;
     const b = D.BUILDINGS[bid];
-    this.pay(G.players[c.owner], b.cost);
+    this.pay(G.players[c.owner], D.bCost(bid, c.fac));
     c.built[bid] = 1; c.builtToday = true;
     if (b.tier) c.avail[b.tier - 1] += this.growth(c, b.tier);
     const h = this.heroAt(c.x, c.y);
     if (h && h.owner === c.owner) this.visitCastle(h, c);
     return true;
   },
-  creatureCost(cid) { const c = D.CR[cid]; return { gold: c.gold, crystal: c.crystal || 0 }; },
+  creatureCost(cid) { const c = D.CR[cid], out = { gold: c.gold }; if (c.rare) out[D.crRare(cid)] = c.rare; return out; },
   maxAfford(p, cid) {
     const c = D.CR[cid];
     let n = Math.floor(p.res.gold / c.gold);
-    if (c.crystal) n = Math.min(n, Math.floor(p.res.crystal / c.crystal));
+    if (c.rare) n = Math.min(n, Math.floor((p.res[D.crRare(cid)] || 0) / c.rare));
     return n;
   },
   recruit(c, tier, n, army) {
@@ -884,7 +885,7 @@ const Game = {
     const diff = setup.difficulty;
     G.players = setup.players.map((s, i) => ({
       idx: i, name: U.cleanName(s.name) || D.PLAYER_COLORS[i].name, color: D.PLAYER_COLORS[i].c, fac: s.fac, type: s.type,
-      res: Object.assign({}, s.type === 'human' ? D.START_RES[diff] : D.START_RES[(D.AI_LEVEL[diff] || D.AI_LEVEL[1]).start]),
+      res: D.startRes(s.type === 'human' ? diff : (D.AI_LEVEL[diff] || D.AI_LEVEL[1]).start, s.fac),
       alive: true, explored: new Array(G.w * G.h).fill(0), tavern: [],
     }));
     for (const c of this.castles()) for (let t = 1; t <= D.TIERS; t++) c.avail[t - 1] = this.growth(c, t);
@@ -963,6 +964,26 @@ const Game = {
     }
     if (!G.gid) G.gid = this.newId();
     if (G.turnNo === undefined) G.turnNo = 0;
+    // azufre, gemas y mercurio (antes solo había cristal); el foso, antes parte de la Ciudadela, es ahora un edificio
+    for (const p of G.players) for (const k of D.RES) if (p.res[k] === undefined) p.res[k] = 0;
+    if ((G.version || 1) < 3) {
+      for (const c of this.castles()) if (c.built.citadel) c.built.moat = 1;
+      // antes el único recurso raro era el cristal: cada jugador lo tiene ahora en el raro de su facción, y las minas y
+      // montones de cristal se reparten entre los cuatro (la mina más cercana a cada castillo, para el recurso de su facción).
+      // Sin azar: en línea, todos los navegadores convierten la partida igual.
+      for (const p of G.players) {
+        const own = D.FACTIONS[p.fac].rare;
+        if (own !== 'crystal') { p.res[own] = (p.res[own] || 0) + (p.res.crystal || 0); p.res.crystal = 0; }
+      }
+      const mines = G.objects.filter(o => o.type === 'mine' && o.kind === 'crystal'), used = new Set();
+      for (const c of this.castles().filter(c => c.owner >= 0)) {
+        const m = mines.filter(q => !used.has(q)).sort((a, b) => U.dist(a.x, a.y, c.x, c.y) - U.dist(b.x, b.y, c.x, c.y))[0];
+        if (m) { m.kind = D.FACTIONS[c.fac].rare; used.add(m); }
+      }
+      for (const m of mines) if (!used.has(m)) m.kind = D.RARE[(m.x * 7 + m.y * 13) % 4];
+      for (const o of G.objects) if (o.type === 'res' && o.res === 'crystal') o.res = D.RARE[(o.x * 7 + o.y * 13) % 4];
+      G.version = 3;
+    }
     // habilidades (desde la versión 3): cada héroe empieza con la de su clase
     for (const h of G.heroes.concat(...G.players.map(p => p.tavern || []))) if (h && !h.skills) h.skills = this.startSkills(h);
     for (const h of G.heroes) {

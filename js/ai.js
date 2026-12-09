@@ -2,7 +2,10 @@
 /* IA del mapa de aventura */
 const AI = {
   // primero la economía y las viviendas; la Ciudadela y el Castillo pronto, que multiplican el crecimiento
-  BUILD_PRIO: ['dw2', 'hall2', 'fort', 'dw3', 'dw4', 'citadel', 'mage1', 'dw5', 'hall3', 'castle', 'dw6', 'special', 'mage2', 'market', 'mage3'],
+  // el mercado pronto: con él cambia oro por el recurso raro de su facción si no tiene la mina
+  BUILD_PRIO: ['dw2', 'hall2', 'fort', 'dw3', 'dw4', 'market', 'citadel', 'moat', 'mage1', 'dw5', 'hall3', 'castle', 'dw6', 'special', 'mage2', 'mage3'],
+  /* Con las murallas del Fuerte, las tropas de nivel 1 y 2 se quedan de guarnición; sin ellas, solo las de nivel 1 */
+  keepTier(c) { return c.built.fort ? 2 : 1; },
   /* El héroe principal (el más fuerte) lleva el ejército; los demás exploran y recogen */
   mainHero(pid) {
     let best = null;
@@ -26,6 +29,7 @@ const AI = {
 
   async turn(p) {
     const pid = p.idx;
+    this.trade(p);
     for (const c of Game.castlesOf(pid)) this.buildIn(c, p);
     this.hire(p);
     for (const c of Game.castlesOf(pid)) this.recruitIn(c, p);
@@ -61,6 +65,22 @@ const AI = {
       if (++tried >= (this.lvl() >= 2 ? 3 : 2)) return;
     }
   },
+  /* Mercado: vende lo que sobra de los recursos raros que no usa y compra lo que le falta para el próximo edificio */
+  trade(p) {
+    const cs = Game.castlesOf(p.idx);
+    if (!cs.some(c => c.built.market)) return;
+    const need = new Set(cs.map(c => D.FACTIONS[c.fac].rare));
+    for (const r of D.RARE) if (!need.has(r) && p.res[r] > 6) Game.trade(p, r, p.res[r] - 6, false);
+    for (const c of cs) {
+      const bid = this.BUILD_PRIO.find(b => !c.built[b] && !D.BUILDINGS[b].req.some(r => !c.built[r]));
+      if (!bid) continue;
+      const cost = D.bCost(bid, c.fac), buys = [];
+      let gold = cost.gold || 0;
+      for (const [r, v] of Object.entries(cost)) if (r !== 'gold' && (p.res[r] || 0) < v) { buys.push([r, v - (p.res[r] || 0)]); gold += D.MARKET.buy[r] * (v - (p.res[r] || 0)); }
+      if (buys.length && p.res.gold >= gold + 1000) for (const [r, q] of buys) Game.trade(p, r, q, true);
+      return;
+    }
+  },
   recruitIn(c, p) {
     const h = Game.heroAt(c.x, c.y), gar = Game.garArmy(c);
     // lo reclutado va al héroe principal; si es otro, se queda en la guarnición para cuando vuelva el principal
@@ -72,7 +92,7 @@ const AI = {
       const cr = D.CR[D.FACTIONS[c.fac].creatures[t - 1]];
       const n = Math.min(c.avail[t - 1], Math.floor(Math.max(0, p.res.gold - keep) / cr.gold));
       if (n <= 0) continue;
-      const got = Game.recruit(c, t, n, t === 1 ? gar : target);
+      const got = Game.recruit(c, t, n, t <= this.keepTier(c) ? gar : target);
       if (!got && target !== gar) Game.recruit(c, t, n, gar);
     }
   },
@@ -133,10 +153,11 @@ const AI = {
       this.recruitIn(c, G.players[h.owner]);
       return;
     }
-    // se lleva las tropas de nivel 2+; las de nivel 1 defienden el castillo
+    // se lleva las tropas mejores; las de nivel bajo defienden el castillo (con murallas, también las de nivel 2)
+    const kt = this.keepTier(c);
     for (let i = 0; i < 7; i++) {
       const s = c.garrison[i];
-      if (s && D.CR[s.cid].tier >= 2 && Game.armyAdd(h.army, s.cid, s.n)) c.garrison[i] = null;
+      if (s && D.CR[s.cid].tier > kt && Game.armyAdd(h.army, s.cid, s.n)) c.garrison[i] = null;
     }
     // recluta directamente en el héroe
     this.recruitIn(c, G.players[h.owner]);
@@ -159,7 +180,12 @@ const AI = {
         return o.gold + (o.art ? 1800 * D.ARTIFACTS[o.art].tier : 0);
       }
       case 'art': return 1800 * D.ARTIFACTS[o.art].tier;
-      case 'mine': return o.owner === pid ? 0 : { gold: 5000, wood: 1800, ore: 1800, crystal: 2600 }[o.kind] * (o.owner >= 0 ? 1.3 : 1);
+      case 'mine': {
+        if (o.owner === pid) return 0;
+        // el recurso raro que piden sus castillos vale más que los otros
+        const rare = D.isRare(o.kind) ? (Game.castlesOf(pid).some(c => D.FACTIONS[c.fac].rare === o.kind) ? 3400 : 2000) : 0;
+        return (rare || { gold: 5000, wood: 1800, ore: 1800 }[o.kind]) * (o.owner >= 0 ? 1.3 : 1);
+      }
       case 'monster': {
         const ms = Game.monsterStr(o);
         if (myStr < ms * Game.aiLevel().fight) return 0;
@@ -177,7 +203,7 @@ const AI = {
           if (th > Game.castleStr(o) && myStr > th * 0.7) return 8000;
           // a recoger tropas vuelve el principal; los demás, solo a dejar las suyas si llevan muchas
           if (!main) return Game.armyValue(h.army.map(s => s && D.CR[s.cid].tier >= 3 ? s : null)) > 3000 ? 1500 : 0;
-          const g = Game.armyValue(Game.garArmy(o).map(s => s && D.CR[s.cid].tier >= 2 ? s : null));
+          const g = Game.armyValue(Game.garArmy(o).map(s => s && D.CR[s.cid].tier > this.keepTier(o) ? s : null));
           const canBuy = o.avail.some((n, i) => n > 0 && p.res.gold >= D.CR[D.FACTIONS[o.fac].creatures[i]].gold);
           return g * 0.6 + (canBuy ? 1200 : 0);
         }

@@ -89,7 +89,11 @@ const Combat = (() => {
   const alive = side => cb.stacks.filter(s => s.alive && (side === undefined || s.side === side));
   const at = (x, y) => cb.stacks.find(s => s.alive && s.x === x && s.y === y);
   const pieceAt = (x, y) => (cb.siege && cb.siege.pieces.find(p => p.cells.some(c => c[0] === x && c[1] === y))) || null;
-  const isMoat = (x, y) => !!(cb.siege && cb.siege.moat && x === MOAT_X && y !== GATE_Y);
+  // el foso del castillo (cada facción el suyo: ver D.FACTIONS[].moat) ocupa la columna ante la muralla, salvo el paso
+  // ante la puerta; las runas explosivas, solo donde quedan sin estallar
+  const moatDef = () => (cb.siege ? D.moatOf(cb.siege.moat) : null);
+  const isMoat = (x, y) => { const M = moatDef(); return !!M && x === MOAT_X && y !== GATE_Y && (!M.mines || cb.siege.runes.includes(x + ',' + y)); };
+  const moatPen = (s, k) => (!s.d.fly && isMoat(s.x, s.y) ? moatDef()[k] || 0 : 0);
   // la muralla y las torres en pie cortan el paso; la puerta, solo a los atacantes
   const wallBlocks = (x, y, side) => { const p = pieceAt(x, y); return !!p && p.hp > 0 && !(p.kind === 'gate' && side === 1); };
   const blocked = (x, y, self) => !inb(x, y) || cb.obst.has(x + ',' + y) || (!!cb.siege && wallBlocks(x, y, self ? self.side : 0))
@@ -99,10 +103,10 @@ const Combat = (() => {
   const cap = t => t[0].toUpperCase() + t.slice(1);
   const toName = p => (p.name.startsWith('el ') ? 'al ' + p.name.slice(3) : 'a ' + p.name);   // «disparar al tramo…», «a la puerta»
   const effSum = (s, stat) => s.effects.reduce((t, e) => t + (e.stat === stat ? e.amt : 0), 0);
-  const sAtt = s => Math.max(0, s.d.att + cb.hstat[s.side].att + effSum(s, 'att'));
+  // el foso (agua, ciénaga, estacas) resta ataque o defensa a quien está dentro (los que vuelan no lo notan)
+  const sAtt = s => Math.max(0, s.d.att + cb.hstat[s.side].att + effSum(s, 'att') - moatPen(s, 'att'));
   const sDef = s => {
-    // el foso resta defensa a quien está dentro (los que vuelan no lo notan)
-    let d = s.d.def + cb.hstat[s.side].def + effSum(s, 'def') + (s.side === 1 && cb.fort && !cb.siege ? 3 : 0) - (isMoat(s.x, s.y) && !s.d.fly ? 3 : 0);
+    let d = s.d.def + cb.hstat[s.side].def + effSum(s, 'def') + (s.side === 1 && cb.fort && !cb.siege ? 3 : 0) - moatPen(s, 'def');
     if (s.defending) d *= 1.3;
     return Math.max(0, d);
   };
@@ -140,7 +144,7 @@ const Combat = (() => {
       castle: o.castle || null,
       fort: !!(o.castle && o.castle.built.fort),
       towers: o.castle ? (o.castle.built.citadel ? 1 : 0) + (o.castle.built.castle ? 1 : 0) : 0,
-      siege: o.castle && o.castle.built.fort ? makeSiege(o.castle.built) : null,
+      siege: o.castle && o.castle.built.fort ? makeSiege(o.castle.built, o.castle.fac) : null,
       terrain: o.terrain || 0, cast: [0, 0], auto: [false, false], hstat: [], human: [],
       pending: [], waitList: [], active: null, visible: false, monster: !!o.def.monster,
       day: G.day, bgSeed: U.ri(1, 999), rng: makeRng((Math.random() * 2147483647) | 0), net: null, local: -1, peer: -1,
@@ -178,8 +182,10 @@ const Combat = (() => {
   }
 
   /* Defensas del castillo según su nivel. hp: 2 en pie, 1 dañada, 0 derribada (escombros: se pasa por encima) */
-  function makeSiege(b) {
-    const S = { moat: !!b.citadel, keep: !!b.citadel, pieces: [] };
+  function makeSiege(b, fac) {
+    const M = b.moat && D.FACTIONS[fac] ? D.FACTIONS[fac].moat : null;
+    const S = { moat: M ? M.look : null, keep: !!b.citadel, pieces: [] };
+    if (M && M.mines) S.runes = [...Array(H).keys()].filter(y => y !== GATE_Y).map(y => MOAT_X + ',' + y);
     const add = (kind, nm, fem, cells) => S.pieces.push({ id: S.pieces.length + 1, kind, name: nm, fem, cells, hp: 2 });
     add('wall', 'el tramo norte de la muralla', 0, [[WALL_X, 0], [WALL_X, 1]]);
     add('wall', 'el tramo centro-norte de la muralla', 0, [[WALL_X, 2], [WALL_X, 3]]);
@@ -244,7 +250,7 @@ const Combat = (() => {
   const syncKey = () => JSON.stringify([cb.round, cb.cast, cb.auto, cb.rng.s, cb.active ? cb.active.uid : 0, cb.heroes.map(h => h ? h.mana : 0),
     cb.pending.map(s => s.uid), cb.waitList.map(s => s.uid),
     cb.stacks.map(s => [s.uid, s.n, s.hpTop, s.x, s.y, s.alive ? 1 : 0, s.shots, s.retals, s.defending ? 1 : 0, s.effects]),
-    cb.siege ? cb.siege.pieces.map(p => p.hp) : 0]);
+    cb.siege ? cb.siege.pieces.map(p => p.hp).concat(cb.siege.runes ? [cb.siege.runes.length] : []) : 0]);
   const hashKey = k => { let h = 7; for (let i = 0; i < k.length; i++) h = (Math.imul(h, 31) + k.charCodeAt(i)) | 0; return h; };
   const encAct = a => Object.assign({}, a, a.target && a.target.uid ? { target: { uid: a.target.uid } } : {});
   const decAct = a => {
@@ -474,7 +480,7 @@ const Combat = (() => {
       const [x, y] = q.shift();
       const cur = map.get(x + ',' + y);
       if (cur.d >= spd) continue;
-      if (cur.d > 0 && isMoat(x, y)) continue;   // el foso detiene la marcha
+      if (cur.d > 0 && isMoat(x, y) && moatDef().stop) continue;   // el foso (agua, zarzas, ciénaga, lava) detiene la marcha
       for (const [nx, ny] of nbrs(x, y)) {
         const k = nx + ',' + ny;
         if (map.has(k) || blocked(nx, ny, s)) continue;
@@ -499,7 +505,30 @@ const Combat = (() => {
     const path = s.d.fly ? [{ x, y }] : pathFrom(rm, x, y);
     if (cb.visible) await animMove(s, path);
     s.x = x; s.y = y;
+    if (!s.d.fly && s.side === 0) await moatTrap(s, path);
     return e.d;
+  }
+  /* Zarzas, lava, estacas y runas hieren al atacante que entra o cruza (un % de la vida de la tropa; las runas, una vez cada una) */
+  async function moatTrap(s, path) {
+    const M = moatDef();
+    if (!M || !M.dmg) return;
+    const cells = path.filter(p => isMoat(p.x, p.y));
+    if (!cells.length) return;
+    let frac = M.dmg;
+    if (M.mines) {
+      frac = M.dmg * cells.length;
+      cb.siege.runes = cb.siege.runes.filter(k => !cells.some(p => p.x + ',' + p.y === k));
+      if (view && cb.visible) view.bg = buildBackground();
+    }
+    const dmg = Math.max(1, Math.round(totalHp(s) * Math.min(0.9, frac) * (1 - (cb.hstat[0].armor || 0) / 100)));
+    const nm = name(s);
+    const killed = applyDmg(s, dmg);
+    log(`${M.hurt} ${M.mines ? '' : 'a '}${nm}: ${dmg} de daño${killed ? `, mueren ${killed}` : ''}.`);
+    if (cb.visible) {
+      if (M.mines) for (const p of cells) cb.fx.push({ kind: 'dust', x: hcx(p.x, p.y), y: hcy(p.y) - 6, big: true, t0: performance.now(), ms: 650 });
+      fxText(s, `-${dmg}${killed ? ` (${killed}†)` : ''}`, '#ff7b6b'); fxFlash(s);
+      await wait(450);
+    }
   }
 
   /* ---------- Daño ---------- */
@@ -569,7 +598,7 @@ const Combat = (() => {
   async function melee(s, t, from) {
     let moved = 0;
     if (from && (from.x !== s.x || from.y !== s.y)) moved = await moveTo(s, from.x, from.y);
-    if (hdist(s.x, s.y, t.x, t.y) !== 1) return;
+    if (!s.alive || hdist(s.x, s.y, t.x, t.y) !== 1) return;   // el foso puede acabar con la tropa antes de atacar
     if (cb.visible) await animLunge(s, t);
     await strike(s, t, { melee: true, charge: moved });
     if (t.alive && s.alive && t.retals > 0 && !s.d.noRetal) {
@@ -1008,7 +1037,8 @@ const Combat = (() => {
     const notes = [];
     if (ranged && hdist(a.x, a.y, t.x, t.y) > RANGE) notes.push(`a más de ${RANGE} casillas: daño a la mitad`);
     if (ranged && behindWall(a, t)) notes.push('tras la muralla: daño a la mitad');
-    if (isMoat(t.x, t.y) && !t.d.fly) notes.push('en el foso: −3 defensa');
+    const tm = moatDef();
+    if (tm && (tm.att || tm.def) && isMoat(t.x, t.y) && !t.d.fly) notes.push(`en ${tm.name.toLowerCase()}: ${[tm.att && `−${tm.att} ataque`, tm.def && `−${tm.def} defensa`].filter(Boolean).join(', ')}`);
     if (!ranged && a.d.shots && !a.d.noPenalty) notes.push('tirador cuerpo a cuerpo: daño a la mitad');
     if (!ranged && a.d.charge && it.moved) notes.push(`carga: +${it.moved * 5}% de daño`);
     if (a.d.double) notes.push('ataca dos veces');
@@ -1171,6 +1201,14 @@ const Combat = (() => {
     if (!t && !(cx === s.x && cy === s.y) && T.reach.has(cx + ',' + cy)) return { type: 'move', x: cx, y: cy };
     return null;
   }
+  /* Aviso al mover por el foso: qué le hará a la tropa */
+  function moatWarn(T, it) {
+    const M = moatDef();
+    if (!M || T.s.d.fly || !pathFrom(T.reach, it.x, it.y).some(p => isMoat(p.x, p.y))) return '';
+    const stay = isMoat(it.x, it.y);
+    const fx = [M.stop && 'se detiene', M.dmg && T.s.side === 0 && `pierde un ${Math.round(M.dmg * 100)}% de la vida`, stay && M.att && `−${M.att} ataque`, stay && M.def && `−${M.def} defensa`].filter(Boolean);
+    return fx.length ? ` <span class="hintKey">${M.name}: ${fx.join(', ')}</span>` : '';
+  }
   function updateHint() {
     if (!view) return;
     const it = view.intent, T = view.turn;
@@ -1181,7 +1219,7 @@ const Combat = (() => {
       html = `${Art.uiImg('sk_catapulta', 2)} ` + (p ? `Catapulta: disparar ${toName(p)} (${p.hp > 1 ? 'en pie' : `dañad${p.fem ? 'a' : 'o'}`})`
         : 'Elige el blanco de la catapulta: un tramo de muralla, la puerta o una torre');
     } else if (T && it) {
-      if (it.type === 'move') html = `${Art.uiImg('ui_move', 2)} Mover ${cr(T.s, T.s.side)} ${U.esc(T.s.d.name)} aquí`;
+      if (it.type === 'move') html = `${Art.uiImg('ui_move', 2)} Mover ${cr(T.s, T.s.side)} ${U.esc(T.s.d.name)} aquí` + moatWarn(T, it);
       else if (it.type === 'shoot' || it.type === 'attack') {
         const I = attackInfo(T.s, it);
         const armed = T.armed && T.armed.target === it.target;
@@ -1255,7 +1293,8 @@ const Combat = (() => {
     const S = cb.siege;
     if (side === 1 && S) {
       const up = S.pieces.filter(p => p.kind !== 'tower' && p.hp > 0).length, tw = S.pieces.filter(p => p.kind === 'tower');
-      return `<div class="muted">Muralla: ${up} de 5 en pie${S.moat ? ' · foso' : ''}${S.keep ? '<br>Torre central' : ''}${tw.length ? ` · ${tw.filter(p => p.hp > 0).length} de 2 torres` : ''}</div>`;
+      const M = D.moatOf(S.moat);
+      return `<div class="muted">Muralla: ${up} de 5 en pie${M ? ` · ${M.name.toLowerCase()}${M.mines ? ` (${S.runes.length})` : ''}` : ''}${S.keep ? '<br>Torre central' : ''}${tw.length ? ` · ${tw.filter(p => p.hp > 0).length} de 2 torres` : ''}</div>`;
     }
     if (side === 0 && hasCatapult()) {
       const lv = cb.hstat[0].ballis || 0;
@@ -1328,22 +1367,8 @@ const Combat = (() => {
       d[o] *= f; d[o + 1] *= f; d[o + 2] *= f;
     }
     x.putImageData(img, 0, 0);
-    if (cb.siege && cb.siege.moat) {
-      for (let y = 0; y < H; y++) {
-        const ox = hx0(MOAT_X, y), oy = hy0(y);
-        if (y === GATE_Y) {
-          // puente levadizo ante la puerta
-          x.drawImage(hexShape('#7a5030'), ox, oy);
-          x.fillStyle = '#5b3a22';
-          for (let k = 6; k < HXH - 4; k += 5) x.fillRect(ox + 4, oy + k, HXW - 8, 1);
-          continue;
-        }
-        x.drawImage(hexShape('#2b5c8f'), ox, oy);
-        x.drawImage(hexShape('#1f466e', true), ox, oy);
-        x.fillStyle = '#7fb6e6';
-        x.fillRect(ox + 8, oy + 12, 6, 1); x.fillRect(ox + 17, oy + 20, 7, 1); x.fillRect(ox + 10, oy + 27, 5, 1);
-      }
-    }
+    const MD = moatDef();
+    if (MD) drawMoat(x, MD.look);
     if (cb.siege && cb.heroes[0]) {
       const cs = Art.hi(Art.spr('sk_catapulta'));
       x.drawImage(cs, 14, TOPA - cs.height + 8);
@@ -1353,6 +1378,52 @@ const Combat = (() => {
       x.drawImage(cs, AW - cs.width - 8, TOPA - cs.height + 16);
     }
     return c;
+  }
+  /* El foso de cada facción en la columna ante la muralla: agua, lava o ciénaga (con puente ante la puerta), zarzas,
+     estacas o runas (solo las que no han estallado) */
+  function drawMoat(x, lk) {
+    const liquid = { water: ['#2b5c8f', '#1f466e', '#7fb6e6'], lava: ['#b0381a', '#6e1c0c', '#ffb040'], bog: ['#4a5232', '#2e3420', '#7c8c52'] }[lk];
+    const px = (ox, oy, pts, col) => { x.fillStyle = col; for (const [a, b, w, h] of pts) x.fillRect(ox + a, oy + b, w || 1, h || 1); };
+    for (let y = 0; y < H; y++) {
+      const ox = hx0(MOAT_X, y), oy = hy0(y);
+      if (y === GATE_Y) {
+        if (!liquid) continue;
+        // puente levadizo ante la puerta
+        x.drawImage(hexShape('#7a5030'), ox, oy);
+        x.fillStyle = '#5b3a22';
+        for (let k = 6; k < HXH - 4; k += 5) x.fillRect(ox + 4, oy + k, HXW - 8, 1);
+        continue;
+      }
+      if (liquid) {
+        x.drawImage(hexShape(liquid[0]), ox, oy);
+        x.drawImage(hexShape(liquid[1], true), ox, oy);
+        if (lk === 'bog') px(ox, oy, [[9, 12, 2, 2], [19, 17, 3, 2], [12, 25, 2, 2], [22, 27, 2, 1], [15, 9, 1, 1]], liquid[2]);
+        else px(ox, oy, [[8, 12, 6], [17, 20, 7], [10, 27, 5]].concat(lk === 'lava' ? [[20, 11, 3], [13, 19, 2], [22, 28, 3]] : []), liquid[2]);
+      } else if (lk === 'thorns') {
+        x.drawImage(hexShape('#5e5a2e'), ox, oy);
+        x.drawImage(hexShape('#34341a', true), ox, oy);
+        for (const [a, b] of [[5, 10], [16, 7], [20, 17], [7, 20], [16, 26], [9, 30]]) {
+          px(ox, oy, [[a, b, 7, 2], [a + 1, b - 3, 2, 3], [a + 5, b + 2, 2, 3], [a + 3, b + 2, 2, 2]], '#7a4e2a');
+          px(ox, oy, [[a + 1, b - 4, 1, 1], [a + 6, b + 5, 1, 1], [a - 1, b, 1, 1], [a + 7, b - 1, 1, 1]], '#eadca4');
+          px(ox, oy, [[a + 5, b - 3, 2, 2]], '#e04040');
+        }
+      } else if (lk === 'spikes') {
+        // estacas clavadas en el suelo, con la punta hacia el atacante
+        x.drawImage(hexShape('#6e5a3e'), ox, oy);
+        x.drawImage(hexShape('#4a3a26', true), ox, oy);
+        for (const [a, b] of [[13, 17], [24, 23], [14, 31], [25, 13]]) {
+          for (let i = 0; i < 9; i++) px(ox, oy, [[a - i, b - i, 3, 2]], i < 6 ? '#9a6434' : '#f0e4c4');
+          px(ox, oy, [[a - 1, b + 1, 5, 2]], '#3a2816');
+        }
+      } else if (lk === 'runes') {
+        if (!cb.siege.runes.includes(MOAT_X + ',' + y)) continue;
+        const cx = ox + HXW / 2, cy = oy + HXH / 2;
+        x.fillStyle = '#b070ff';
+        for (let a = 0; a < 6.28; a += 0.3) x.fillRect(Math.round(cx + Math.cos(a) * 8) - 1, Math.round(cy + Math.sin(a) * 6), 2, 1);
+        x.fillRect(cx - 5, cy, 10, 1); x.fillRect(cx, cy - 4, 1, 9);
+        x.fillStyle = '#f0d8ff'; x.fillRect(cx - 1, cy - 1, 3, 3);
+      }
+    }
   }
   function obstSprite(k) {
     const t = cb.terrain === D.WATER ? 0 : cb.terrain;

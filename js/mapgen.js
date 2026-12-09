@@ -17,7 +17,7 @@ const MapGen = {
     const gen = Object.assign(this.defaults(), setup.gen || {});
     const TM = [0.6, 1, 1.5][gen.treasure], MM = [0.6, 1, 1.4][gen.monsters], MS = [0.8, 1, 1.25][gen.monsters];
     const g = {
-      version: 2, seed, w: W, h: H, gen,
+      version: 3, seed, w: W, h: H, gen,
       terrain: new Array(N).fill(0), obst: new Array(N).fill(0), road: new Array(N).fill(0),
       objects: [], heroes: [], players: [], day: 1, cur: 0, nextId: 1,
       settings: { difficulty: setup.difficulty }, over: false,
@@ -226,7 +226,7 @@ const MapGen = {
       }
       return null;
     };
-    const resAmt = res => res === 'gold' ? U.ri(5, 10, r) * 100 : res === 'crystal' ? U.ri(2, 4, r) : U.ri(4, 8, r);
+    const resAmt = res => res === 'gold' ? U.ri(5, 10, r) * 100 : D.isRare(res) ? U.ri(2, 4, r) : U.ri(4, 8, r);
     const A = N / 2304;
     const far = (x, y) => castleDist(x, y) >= 4;
     const place = (count, mk, extra) => { for (let i = 0; i < count; i++) { const s = anySpot(extra || far); if (s) mk(s.x, s.y); } };
@@ -238,18 +238,24 @@ const MapGen = {
         const s = spot(c.x, c.y, 4, 7) || spot(c.x, c.y, 3, 10);
         if (s) add({ type: 'mine', kind, owner: -1, x: s.x, y: s.y });
       }
+      // la mina del recurso raro de su facción, algo más lejos y vigilada
+      const rs = spot(c.x, c.y, 7, 11, far) || spot(c.x, c.y, 5, 13, far);
+      if (rs) guard(add({ type: 'mine', kind: D.FACTIONS[c.fac].rare, owner: -1, x: rs.x, y: rs.y }), 1);
       for (let k = 0; k < 4; k++) {
         const s = spot(c.x, c.y, 3, 8);
-        if (s) { const res = U.pick(['gold', 'wood', 'ore', 'wood', 'ore', 'crystal'], r); add({ type: 'res', res, amt: resAmt(res), x: s.x, y: s.y }); }
+        if (s) { const res = r() < 0.2 ? 'gold' : D.pickRes(r); add({ type: 'res', res, amt: resAmt(res), x: s.x, y: s.y }); }
       }
       const s = spot(c.x, c.y, 6, 10, (x, y) => castleDist(x, y) >= 5);
       if (s) guard(add({ type: 'chest', x: s.x, y: s.y }), 1);
     }
     // Repartidos por el mapa
     place(np, (x, y) => guard(add({ type: 'mine', kind: 'gold', owner: -1, x, y }), Math.max(2, levelAt(x, y))), (x, y) => playerDist(x, y) >= 9 && far(x, y));
-    place(np, (x, y) => guard(add({ type: 'mine', kind: 'crystal', owner: -1, x, y }), Math.max(2, levelAt(x, y))), (x, y) => playerDist(x, y) >= 8 && far(x, y));
+    // minas de los cuatro recursos raros repartidas (todas aparecen al menos una vez)
+    const rareKinds = U.shuffle(D.RARE.slice(), r);
+    let rk = 0;
+    place(Math.max(4, np + 2), (x, y) => guard(add({ type: 'mine', kind: rareKinds[rk++ % 4], owner: -1, x, y }), Math.max(2, levelAt(x, y))), (x, y) => playerDist(x, y) >= 8 && far(x, y));
     place(Math.round(2 * A), (x, y) => guard(add({ type: 'mine', kind: U.pick(['wood', 'ore'], r), owner: -1, x, y }), levelAt(x, y)));
-    place(T(28), (x, y) => { const res = U.pick(['gold', 'gold', 'wood', 'ore', 'crystal'], r); add({ type: 'res', res, amt: resAmt(res), x, y }); });
+    place(T(28), (x, y) => { const res = r() < 0.4 ? 'gold' : D.pickRes(r); add({ type: 'res', res, amt: resAmt(res), x, y }); });
     place(T(6), (x, y) => add({ type: 'urn', x, y }));
     place(T(8), (x, y) => { const o = add({ type: 'chest', x, y }); if (r() < 0.5) guard(o, levelAt(x, y)); });
     place(T(5), (x, y) => add({ type: 'campfire', x, y }));

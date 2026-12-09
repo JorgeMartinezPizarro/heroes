@@ -765,8 +765,9 @@ const UI = {
           const chk = Game.canBuild(c, bid);
           const built = !!c.built[bid];
           const cls = built ? 'built' : chk.ok ? 'avail' : chk.lock ? 'locked' : 'nores';
-          const tip = `<b>${D.bName(bid, c.fac)}</b><br>${D.bDesc(bid, c.fac)}${built ? '' : `<br>Coste: ${costStr(b.cost)}`}${!built && !chk.ok ? `<br><span style=color:#f99>${U.esc(chk.reason)}</span>` : ''}`;
-          return `<div class="bCard ${cls}" data-tip="${U.esc(tip)}"><div class="bIcon">${b.tier ? Art.crImg(F.creatures[b.tier - 1], 2) : Art.bldImg(bid, 3)}</div><div class="bName">${D.bName(bid, c.fac)}</div>${built ? `<div class="bState">${Art.uiImg('ui_check', 2)} Construido</div>` : `<div class="bCost">${costStr(b.cost)}</div>${own ? `<button class="mini" data-act="build" data-b="${bid}" ${chk.ok ? '' : 'disabled'}>Construir</button>` : ''}`}</div>`;
+          const cost = D.bCost(bid, c.fac);
+          const tip = `<b>${D.bName(bid, c.fac)}</b><br>${D.bDesc(bid, c.fac)}${built ? '' : `<br>Coste: ${costStr(cost)}`}${!built && !chk.ok ? `<br><span style=color:#f99>${U.esc(chk.reason)}</span>` : ''}`;
+          return `<div class="bCard ${cls}" data-tip="${U.esc(tip)}"><div class="bIcon">${b.tier ? Art.crImg(F.creatures[b.tier - 1], 2) : Art.bldImg(bid === 'moat' ? 'moat_' + F.moat.look : bid, 3)}</div><div class="bName">${D.bName(bid, c.fac)}</div>${built ? `<div class="bState">${Art.uiImg('ui_check', 2)} Construido</div>` : `<div class="bCost">${costStr(cost)}</div>${own ? `<button class="mini" data-act="build" data-b="${bid}" ${chk.ok ? '' : 'disabled'}>Construir</button>` : ''}`}</div>`;
         }).join('');
         const recruitRows = F.creatures.map((cid, k) => {
           const t = k + 1, cr = D.CR[cid];
@@ -774,7 +775,7 @@ const UI = {
           const av = c.avail[k];
           const mx = own ? Math.min(av, Game.maxAfford(p, cid)) : 0;
           return `<div class="rRow"><div class="rEm" data-tip="${U.esc(D.creatureTip(cid))}">${Art.crImg(cid, 2)}</div>
-            <div class="rInfo"><b>${cr.name}</b><br><small class="muted">Disp. ${av} · ${cr.gold}${Art.resIcon('gold')}${cr.crystal ? ` ${cr.crystal}${Art.resIcon('crystal')}` : ''} · +${Game.growth(c, t)}/sem</small></div>
+            <div class="rInfo"><b>${cr.name}</b><br><small class="muted">Disp. ${av} · ${cr.gold}${Art.resIcon('gold')}${cr.rare ? ` ${cr.rare}${Art.resIcon(D.crRare(cid))}` : ''} · +${Game.growth(c, t)}/sem</small></div>
             ${own ? `<input type="range" min="0" max="${mx}" value="${mx}" data-t="${t}" ${mx ? '' : 'disabled'}><span class="rN" data-n="${t}">${mx}</span><button class="mini" data-act="recruit" data-t="${t}" ${mx ? '' : 'disabled'}>Reclutar</button>` : ''}</div>`;
         }).join('') || '<div class="muted">Construye viviendas para reclutar criaturas.</div>';
         let tavern = '';
@@ -784,7 +785,7 @@ const UI = {
         }
         let market = '';
         if (c.built.market && own) {
-          market = `<h3>${Art.bldImg('market', 2)} Mercado</h3><div class="market">` + ['wood', 'ore', 'crystal'].map(r => `<div class="mRow"><span>${Art.resImg(r, 2)} ${D.RES_NAME[r]}</span>
+          market = `<h3>${Art.bldImg('market', 2)} Mercado</h3><div class="market">` + ['wood', 'ore', ...D.RARE].map(r => `<div class="mRow"><span>${Art.resImg(r, 2)} ${D.RES_NAME[r]}</span>
             <button class="mini" data-act="buy" data-r="${r}" data-q="1" data-tip="Comprar 1 por ${D.MARKET.buy[r]} de oro">+1</button>
             <button class="mini" data-act="buy" data-r="${r}" data-q="5" data-tip="Comprar 5 por ${D.MARKET.buy[r] * 5} de oro">+5</button>
             <button class="mini" data-act="sell" data-r="${r}" data-q="1" data-tip="Vender 1 por ${D.MARKET.sell[r]} de oro">−1</button>
@@ -814,7 +815,7 @@ const UI = {
         const rows = [{ port: portHtml('g', gh), army: Game.garArmy(c), hero: !!gh }, { port: portHtml('v', vh), army: vh ? vh.army : null, hero: true }];
         m.box.innerHTML = `
           <div class="cHead" style="--fc:${F.color}">
-            <div class="cTitle"><span class="facDot" style="background:${F.color}"></span><h2>${U.esc(c.name)}</h2><span class="muted">${F.name} · <span style="color:${Game.ownerColor(c.owner)}">${Game.ownerName(c.owner)}</span> · +${inc}${Art.resIcon('gold')}/día</span></div>
+            <div class="cTitle"><span class="facDot" style="background:${F.color}"></span><h2>${U.esc(c.name)}</h2><span class="muted">${F.name} · <span style="color:${Game.ownerColor(c.owner)}">${Game.ownerName(c.owner)}</span> · +${inc}${Art.resIcon('gold')}/día · <span data-tip="${U.esc(`Recurso propio de ${F.name}: lo piden sus edificios avanzados y su criatura de nivel 6`)}">usa ${Art.resIcon(F.rare)} ${D.RES_NAME[F.rare].toLowerCase()}</span></span></div>
             ${c.owner === Game.viewer ? this.navHtml(Game.castlesOf(Game.viewer), c, 'Castillo') : ''}
             <button class="close" data-act="close">${Art.uiImg('ui_close', 2)}</button>
           </div>
@@ -1094,7 +1095,7 @@ const UI = {
     const hs = cb.local >= 0 ? cb.local : cb.human[0] ? 0 : 1;
     const [t, col] = Game.threat(hs === 0 ? a.str : d.str, hs === 0 ? d.str : a.str);
     // en línea, con el defensor conectado, el combate se juega en directo
-    const sg = cb.siege ? `<div class="center small">${Art.uiImg('sk_catapulta', 1)} <b>Asedio</b>: ${['muralla con puerta', cb.siege.moat && 'foso', cb.siege.keep && 'torre central',
+    const sg = cb.siege ? `<div class="center small">${Art.uiImg('sk_catapulta', 1)} <b>Asedio</b>: ${['muralla con puerta', cb.siege.moat && D.moatOf(cb.siege.moat).name.toLowerCase(), cb.siege.keep && 'torre central',
       cb.siege.pieces.some(p => p.kind === 'tower') && 'dos torres laterales'].filter(Boolean).join(', ')}. La catapulta del atacante ${(cb.hstat[0].ballis || 0) ? 'tiene Balística: elige el blanco' : 'apunta al azar (sin Balística)'}.</div>` : '';
     const live = cb.peer >= 0 ? `<div class="center small">${Art.uiImg('ui_people', 1)} <b>${U.esc(G.players[cb.peer].name)}</b> defenderá en directo desde su navegador, orden a orden. Si alguien se desconecta, el combate le espera.</div>` : '';
     return this.msg(`${Art.uiImg('stat_att', 2)} ¡Combate!`, `<div class="pcWrap">${a.html}<div class="vs">VS</div>${d.html}</div><div class="center">Valoración: <b style="color:${col}">${t}</b></div>${sg}${live}`,

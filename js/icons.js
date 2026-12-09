@@ -1068,3 +1068,143 @@ SPR.sg_tower2 = { rows: [
   '.gggggggggggggg.',
   '.GGGGGGGGGGGGGG.',
 ] };
+
+/* ================= Recursos raros: azufre, gemas y mercurio (el cristal ya estaba) ================= */
+SPR.res_sulfur = { rows: [
+  '................',
+  '................',
+  '.......v...v....',
+  '........v...v...',
+  '.......v...v....',
+  '........v.......',
+  '.....s.sWs.s....',
+  '....sWssssSsss..',
+  '...kkkkkkkkkkkk.',
+  '...kKkkkkkkkkKk.',
+  '....kkkkkkkkkk..',
+  '.....KKKKKKKK...',
+  '................',
+  '................',
+  '................',
+  '................',
+], pal: { s: '#dbe23c', S: '#99a11e', W: '#f9ffb4', k: '#8c867a', K: '#5c5850', v: '#b4cc8c' } };
+SPR.res_gems = { rows: [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '.......G........',
+  '......GgG.......',
+  '..R..GgWgG..B...',
+  '.RrR.GgggG.BbB..',
+  'RrWrRGgggGBbWbB.',
+  '.RrR..GgG..BbB..',
+  '..R....G....B...',
+  '................',
+  '................',
+  '................',
+  '................',
+], pal: { R: '#9a1c2c', r: '#e04454', G: '#1d7438', g: '#3fc062', B: '#26449a', b: '#4f80e8', W: '#ffffff' } };
+SPR.res_mercury = { rows: [
+  '................',
+  '................',
+  '................',
+  '......oooo......',
+  '.......gg.......',
+  '.......gg.......',
+  '......gWgg......',
+  '.....gmmmmg.....',
+  '....gmWmmmMg....',
+  '....gmmmmmMg....',
+  '....gMmmmMMg....',
+  '.....gMMMMg.....',
+  '......gggg......',
+  '................',
+  '................',
+  '................',
+], pal: { o: '#7a5230', g: '#9cbccc', m: '#dfe4ec', M: '#8a92a4', W: '#ffffff' } };
+SPR.ri_sulfur = { rows: [
+  '.v..v...',
+  '..sWss..',
+  '.sssSss.',
+  'kkkkkkkk',
+  '.kkkkkk.',
+  '..KKKK..',
+], pal: { s: '#dbe23c', S: '#99a11e', W: '#f9ffb4', k: '#8c867a', K: '#5c5850', v: '#b4cc8c' } };
+SPR.ri_gems = { rows: [
+  '..G.....',
+  '.GgG..B.',
+  'GgWgGBbB',
+  '.GgG.BWb',
+  '..G...B.',
+], pal: { G: '#1d7438', g: '#3fc062', B: '#26449a', b: '#4f80e8', W: '#ffffff' } };
+SPR.ri_mercury = { rows: [
+  '...oo...',
+  '...gg...',
+  '..gmmg..',
+  '.gmWmMg.',
+  '.gmmmMg.',
+  '..gMMg..',
+], pal: { o: '#7a5230', g: '#9cbccc', m: '#dfe4ec', M: '#8a92a4', W: '#ffffff' } };
+/* Edificio del foso, distinto en cada facción */
+SPR.bld_moat_water = { rows: [
+  'g.gg.gg.gg.gg.g.',
+  'gggggggggggggggg',
+  'gGggggGggggGgggg',
+  'ggggGggggGggggGg',
+  'wwwwwwwwwwwwwwww',
+  'wWwwwwWwwwwWwwww',
+  'wwwWwwwwwWwwwwWw',
+  'wwwwwwwwwwwwwwww',
+], pal: { g: '#b9b5ad', G: '#8e8a84', w: '#2b5c8f', W: '#7fb6e6' } };
+SPR.bld_moat_lava = { rows: [
+  'g.gg.gg.gg.gg.g.',
+  'gggggggggggggggg',
+  'gGggggGggggGgggg',
+  'ggggGggggGggggGg',
+  'wwwwwwwwwwwwwwww',
+  'wWwwwwWwwwwWwwww',
+  'wwwWwwwwwWwwwwWw',
+  'wwwwwwwwwwwwwwww',
+], pal: { g: '#b9b5ad', G: '#8e8a84', w: '#b0381a', W: '#ffb040' } };
+SPR.bld_moat_bog = { rows: [
+  'g.gg.gg.gg.gg.g.',
+  'gggggggggggggggg',
+  'gGggggGggggGgggg',
+  'ggggGggggGggggGg',
+  'wwwwwwwwwwwwwwww',
+  'wWwwwwWwwwwWwwww',
+  'wwwWwwwwwWwwwwWw',
+  'wwwwwwwwwwwwwwww',
+], pal: { g: '#b9b5ad', G: '#8e8a84', w: '#4a5232', W: '#7c8c52' } };
+SPR.bld_moat_thorns = { rows: [
+  'g.gg.gg.gg.gg.g.',
+  'gggggggggggggggg',
+  'gGggggGggggGgggg',
+  'ggggGggggGggggGg',
+  '.t.tt..t.t.tt.t.',
+  'tTtrtTttTtrtTttT',
+  'ttTttTrtttTtTrtt',
+  'TtttTttTtTttTttt',
+], pal: { g: '#b9b5ad', G: '#8e8a84', t: '#3f6a2a', T: '#6a4a2a', r: '#d03a3a' } };
+SPR.bld_moat_spikes = { rows: [
+  'g.gg.gg.gg.gg.g.',
+  'gggggggggggggggg',
+  'gGggggGggggGgggg',
+  'ggggGggggGggggGg',
+  '.k..k..k..k..k..',
+  '.b..b..b..b..b..',
+  'bb.bb.bb.bb.bb.b',
+  'nnnnnnnnnnnnnnnn',
+], pal: { g: '#b9b5ad', G: '#8e8a84', k: '#e8dcc0', b: '#8a5a30', n: '#6e5a40' } };
+SPR.bld_moat_runes = { rows: [
+  'g.gg.gg.gg.gg.g.',
+  'gggggggggggggggg',
+  'gGggggGggggGgggg',
+  'ggggGggggGggggGg',
+  'nnnnnnnnnnnnnnnn',
+  'nnrnnnnnrnnnnnrn',
+  'nrRrnnnrRrnnnrRr',
+  'nnrnnnnnrnnnnnrn',
+], pal: { g: '#b9b5ad', G: '#8e8a84', n: '#6e5a40', r: '#b070ff', R: '#f0d8ff' } };

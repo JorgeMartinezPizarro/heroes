@@ -595,7 +595,7 @@ const Art = (() => {
         g.rect(21, 5, 3, 3, '#7d8796');
         g.blit('res_wood', 14, 6);
       } else {
-        const rock = kind === 'crystal' ? ['#6a5a7a', '#4e4260'] : ['#7e7266', '#5a5048'];
+        const rock = { crystal: ['#6a5a7a', '#4e4260'], sulfur: ['#8a7a42', '#665a2c'], gems: ['#5e6e5c', '#435242'], mercury: ['#6c7282', '#4c5262'] }[kind] || ['#7e7266', '#5a5048'];
         for (let j = 0; j < 16; j++) for (let i = 0; i < 26; i++) {
           const dx = (i - 13) / 13, dy = (j - 16) / 15;
           if (dx * dx + dy * dy <= 1) g.set(2 + i, 5 + j, i > 14 + j * 0.2 ? rock[1] : rock[0]);
@@ -603,8 +603,7 @@ const Art = (() => {
         g.door(15, 21, 7, 9, '#120c08');
         for (let j = 12; j < 21; j++) { g.set(11, j, '#8a5a34'); g.set(18, j, '#8a5a34'); }
         g.rect(11, 12, 8, 1, '#8a5a34');
-        const res = { gold: 'res_gold', ore: 'res_ore', crystal: 'res_crystal' }[kind];
-        g.blit(res, 16, 6);
+        g.blit('res_' + kind, 16, 6);
       }
       if (own) g.flag(24, 7, own);
       return finish(g.px, g.w, g.h, { shade: false });

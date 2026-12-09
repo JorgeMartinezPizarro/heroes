@@ -110,12 +110,23 @@ Para hacer una copia de seguridad, copia el volumen `/data`. Contiene una carpet
   - de mapa: Logística, Exploración, Finanzas y Aprendizaje;
   - de combate: Ataque, Tiro con arco, Armadura, Primeros auxilios y Balística;
   - de magia: Hechicería, Misticismo y Resistencia.
-- **Castillos** con 17 edificios. Se construye uno al día en cada castillo:
-  - ayuntamientos y fortificaciones: el Fuerte levanta la muralla con su puerta, la Ciudadela el foso y la torre central y el Castillo dos torres laterales;
+- **Siete recursos**: oro, madera, mineral y cuatro raros (azufre, gemas, cristal y mercurio). Cada facción necesita sobre todo uno de los raros para sus edificios avanzados y su criatura de nivel 6:
+
+  | Facción | Recurso raro | Foso |
+  |---|---|---|
+  | Alianza del Alba | Cristal | Foso de agua: detiene y resta 3 de defensa |
+  | Bosque Esmeralda | Gemas | Zarzal: detiene y quita un 10% de la vida |
+  | Torre Arcana | Mercurio | Runas explosivas: no detienen; cada una estalla una vez y quita un 25% |
+  | Necrópolis | Mercurio | Ciénaga maldita: detiene y resta 3 de ataque y 3 de defensa |
+  | Abismo | Azufre | Foso de lava: detiene y quita un 15% |
+  | Clanes Salvajes | Cristal | Estacas: no detienen; quitan un 12% y 2 de defensa |
+
+- **Castillos** con 18 edificios. Se construye uno al día en cada castillo:
+  - ayuntamientos y fortificaciones: el Fuerte levanta la muralla con su puerta, el foso es distinto en cada facción, la Ciudadela añade la torre central y el Castillo dos torres laterales;
   - taberna, mercado y gremio de magos de tres niveles;
   - viviendas de criaturas.
 - **Mapa procedural** en tres tamaños, con niebla y minimapa. Contiene:
-  - minas y recursos sueltos;
+  - minas y recursos sueltos (cerca de cada castillo, una mina vigilada de su recurso raro);
   - cofres, urnas y artefactos;
   - lugares que mejoran a los héroes, como altares, academias, fuentes, establos y torres de vigía;
   - campamentos donde reclutar criaturas;
@@ -125,10 +136,10 @@ Para hacer una copia de seguridad, copia el volumen `/data`. Contiene una carpet
   - hay criaturas voladoras, tiradores y habilidades especiales;
   - el héroe lanza un hechizo por ronda;
   - puedes elegir esperar, defender, dejar el combate en automático o huir;
-  - en los asedios hay muralla, puerta, foso y torres según el nivel del castillo. La catapulta del atacante las derriba en varias rondas: sin Balística apunta al azar; con ella eliges el blanco.
+  - en los asedios hay muralla, puerta, foso y torres según lo que haya construido el castillo. La catapulta del atacante las derriba en varias rondas: sin Balística apunta al azar; con ella eliges el blanco.
 - **12 hechizos**: 11 de combate y uno de aventura (Regreso).
 - **18 artefactos**.
-- **IA rival** que construye, recluta, explora, conquista y defiende. Recoge los recursos del mapa con héroes secundarios y concentra el ejército en su héroe principal; en Difícil y Experto produce bastantes más criaturas. Puedes jugar contra hasta 3 IA, con varios humanos en la misma pantalla o en línea con amigos.
+- **IA rival** que construye, recluta, explora, conquista y defiende. Recoge los recursos del mapa con héroes secundarios, concentra el ejército en su héroe principal, deja guarnición tras sus murallas y compra en el mercado el recurso raro que le falta; en Difícil y Experto produce bastantes más criaturas. Puedes jugar contra hasta 3 IA, con varios humanos en la misma pantalla o en línea con amigos.
 
 ## Estructura
 

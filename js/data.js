@@ -2,10 +2,14 @@
 /* Datos del juego: recursos, terrenos, facciones, criaturas, edificios, hechizos y artefactos */
 const D = {};
 
-D.RES = ['gold', 'wood', 'ore', 'crystal'];
-D.RES_NAME = { gold: 'Oro', wood: 'Madera', ore: 'Mineral', crystal: 'Cristal' };
-D.RES_ICON = { gold: '💰', wood: '🪵', ore: '🪨', crystal: '💎' };
-D.RES_VALUE = { gold: 1, wood: 125, ore: 125, crystal: 400 };
+D.RES = ['gold', 'wood', 'ore', 'sulfur', 'gems', 'crystal', 'mercury'];
+/* Recursos raros: cada facción necesita sobre todo el suyo (ver D.FACTIONS[].rare) y el gremio de magos, un poco de todos */
+D.RARE = ['sulfur', 'gems', 'crystal', 'mercury'];
+D.isRare = r => D.RARE.includes(r);
+D.RES_NAME = { gold: 'Oro', wood: 'Madera', ore: 'Mineral', sulfur: 'Azufre', gems: 'Gemas', crystal: 'Cristal', mercury: 'Mercurio' };
+D.RES_VALUE = { gold: 1, wood: 125, ore: 125, sulfur: 400, gems: 400, crystal: 400, mercury: 400 };
+/* Un recurso al azar para montones, cofres y carros: madera, mineral o uno de los raros (a partes iguales) */
+D.pickRes = (r, gold) => { const k = U.pick(gold ? ['gold', 'wood', 'ore', 'rare'] : ['wood', 'ore', 'rare'], r); return k === 'rare' ? U.pick(D.RARE, r) : k; };
 
 D.TERRAIN = [
   { id: 'grass', name: 'Pradera', cost: 100, color: '#4f8f34', c2: '#63a845', veg: ['🌳', '🌲', '🌳'], rock: ['⛰️'] },
@@ -38,8 +42,9 @@ D.STAT_DESC = {
 
 /* ---------- Criaturas ---------- */
 D.CR = {};
-function cr(id, name, fac, tier, att, def, min, max, hp, spd, gr, gold, emoji, ab, crystal) {
-  D.CR[id] = Object.assign({ id, name, fac, tier, att, def, min, max, hp, spd, gr, gold, crystal: crystal || 0, emoji }, ab || {});
+/* rare: unidades del recurso raro de su facción (el dragón rojo, neutral, pide azufre) */
+function cr(id, name, fac, tier, att, def, min, max, hp, spd, gr, gold, emoji, ab, rare) {
+  D.CR[id] = Object.assign({ id, name, fac, tier, att, def, min, max, hp, spd, gr, gold, rare: rare || 0, emoji }, ab || {});
 }
 // Alianza del Alba
 cr('lancero', 'Lancero', 'alba', 1, 4, 5, 1, 3, 10, 4, 14, 60, '💂');
@@ -103,7 +108,8 @@ D.ABIL = {
   drain: 'Drena vida', regen: 'Regeneración', resist: 'Resiste 50% de la magia', pierce: 'Ignora 50% de la defensa',
   retal2: 'Responde dos veces por ronda', charge: 'Carga: +5% daño por casilla recorrida', noPenalty: 'Sin penalización cuerpo a cuerpo',
 };
-D.unitValue = cid => D.CR[cid].gold + 500 * (D.CR[cid].crystal || 0);
+D.unitValue = cid => D.CR[cid].gold + 500 * (D.CR[cid].rare || 0);
+D.crRare = cid => { const f = D.FACTIONS[D.FAC_IDX[D.CR[cid].fac]]; return f ? f.rare : 'sulfur'; };
 D.TIERS = 6;
 D.CR_BY_TIER = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
 for (const c of Object.values(D.CR)) D.CR_BY_TIER[c.tier].push(c.id);
@@ -119,37 +125,43 @@ D.creatureTip = function (cid, extra) {
 /* ---------- Facciones ---------- */
 D.FACTIONS = [
   {
-    id: 'alba', name: 'Alianza del Alba', terrain: 0, color: '#e2bd4f', classes: [['Caballero', 'Caballera'], ['Clérigo', 'Clériga']],
+    id: 'alba', name: 'Alianza del Alba', terrain: 0, color: '#e2bd4f', classes: [['Caballero', 'Caballera'], ['Clérigo', 'Clériga']], rare: 'crystal',
+    moat: { name: 'Foso', look: 'water', stop: 1, def: 3, desc: 'Foso de agua ante la muralla: detiene a quien entra y le resta 3 de defensa.' },
     creatures: ['lancero', 'ballestero', 'grifo', 'monje', 'caballero', 'serafin'],
     special: { name: 'Catedral', desc: 'Los héroes que la visiten ganan +1 Defensa (una vez).', visit: 'def' },
     names: [['Aldric', 0], ['Isolde', 1], ['Gareth', 0], ['Elena', 1], ['Rowan', 0], ['Brenna', 1], ['Tristán', 0], ['Leonor', 1]],
   },
   {
-    id: 'bosque', name: 'Bosque Esmeralda', terrain: 0, color: '#4fb35a', classes: [['Guardabosques', 'Guardabosques'], ['Druida', 'Druida']],
+    id: 'bosque', name: 'Bosque Esmeralda', terrain: 0, color: '#4fb35a', classes: [['Guardabosques', 'Guardabosques'], ['Druida', 'Druida']], rare: 'gems',
+    moat: { name: 'Zarzal', look: 'thorns', stop: 1, dmg: 0.1, hurt: 'Las zarzas hieren', desc: 'Zarzas espinosas ante la muralla: detienen a quien entra y le quitan un 10% de la vida.' },
     creatures: ['hada', 'arquero', 'lobo', 'ent', 'unicornio', 'dragon_verde'],
-    special: { name: 'Arboleda sagrada', desc: 'Produce +2 de madera y +1 de cristal al día.', income: { wood: 2, crystal: 1 } },
+    special: { name: 'Arboleda sagrada', desc: 'Produce +2 de madera y +1 de gemas al día.', income: { wood: 2, gems: 1 } },
     names: [['Sylvan', 0], ['Aerin', 1], ['Thalion', 0], ['Lirael', 1], ['Fenwick', 0], ['Nimue', 1], ['Eldrin', 0], ['Yara', 1]],
   },
   {
-    id: 'torre', name: 'Torre Arcana', terrain: 3, color: '#6fb7e8', classes: [['Alquimista', 'Alquimista'], ['Mago', 'Maga']],
+    id: 'torre', name: 'Torre Arcana', terrain: 3, color: '#6fb7e8', classes: [['Alquimista', 'Alquimista'], ['Mago', 'Maga']], rare: 'mercury',
+    moat: { name: 'Runas explosivas', look: 'runes', mines: 1, dmg: 0.25, hurt: 'Estalla una runa bajo', desc: 'Runas ante la muralla que estallan al pisarlas y le quitan un 25% de la vida a quien pasa (cada una, una sola vez). No detienen.' },
     creatures: ['buho', 'golem', 'mago', 'naga', 'genio', 'tormenta'],
     special: { name: 'Biblioteca arcana', desc: 'Los héroes que la visiten ganan +1 Inteligencia (una vez).', visit: 'int' },
     names: [['Merrow', 0], ['Cassia', 1], ['Thorne', 0], ['Vesna', 1], ['Orrin', 0], ['Selene', 1], ['Dorian', 0], ['Ilsa', 1]],
   },
   {
-    id: 'necro', name: 'Necrópolis', terrain: 1, color: '#9b7bc8', classes: [['Caballero oscuro', 'Caballera oscura'], ['Nigromante', 'Nigromante']],
+    id: 'necro', name: 'Necrópolis', terrain: 1, color: '#9b7bc8', classes: [['Caballero oscuro', 'Caballera oscura'], ['Nigromante', 'Nigromante']], rare: 'mercury',
+    moat: { name: 'Ciénaga maldita', look: 'bog', stop: 1, def: 3, att: 3, desc: 'Barro maldito ante la muralla: detiene a quien entra y le resta 3 de ataque y 3 de defensa.' },
     creatures: ['esqueleto', 'zombi', 'espectro', 'jinete', 'vampiro', 'liche'],
     special: { name: 'Cripta profunda', desc: '+8 esqueletos cada semana.', growth: { 1: 8 } },
     names: [['Mordak', 0], ['Morwen', 1], ['Kael', 0], ['Sorrah', 1], ['Draven', 0], ['Nyx', 1], ['Vex', 0], ['Lilith', 1]],
   },
   {
-    id: 'abismo', name: 'Abismo', terrain: 5, color: '#e0603a', classes: [['Demonólogo', 'Demonóloga'], ['Brujo', 'Bruja']],
+    id: 'abismo', name: 'Abismo', terrain: 5, color: '#e0603a', classes: [['Demonólogo', 'Demonóloga'], ['Brujo', 'Bruja']], rare: 'sulfur',
+    moat: { name: 'Foso de lava', look: 'lava', stop: 1, dmg: 0.15, hurt: 'La lava abrasa', desc: 'Lava ante la muralla: detiene a quien entra y le quita un 15% de la vida.' },
     creatures: ['diablillo', 'can', 'demonio', 'sucubo', 'efrit', 'senor_abismo'],
     special: { name: 'Portal del abismo', desc: 'Los héroes que lo visiten ganan +1 Potencia (una vez).', visit: 'pow' },
     names: [['Azrok', 0], ['Zyra', 1], ['Malek', 0], ['Vorna', 1], ['Kragg', 0], ['Belith', 1], ['Xul', 0], ['Ashara', 1]],
   },
   {
-    id: 'clanes', name: 'Clanes Salvajes', terrain: 2, color: '#c98a3e', classes: [['Bárbaro', 'Bárbara'], ['Chamán', 'Chamana']],
+    id: 'clanes', name: 'Clanes Salvajes', terrain: 2, color: '#c98a3e', classes: [['Bárbaro', 'Bárbara'], ['Chamán', 'Chamana']], rare: 'crystal',
+    moat: { name: 'Estacas', look: 'spikes', def: 2, dmg: 0.12, hurt: 'Las estacas hieren', desc: 'Estacas afiladas ante la muralla: no detienen, pero quitan un 12% de la vida a quien las cruza y 2 de defensa a quien se queda entre ellas.' },
     creatures: ['goblin', 'jabali', 'orco', 'ogro', 'trol', 'behemot'],
     special: { name: 'Arena de sangre', desc: 'Los héroes que la visiten ganan +1 Fuerza (una vez).', visit: 'att' },
     names: [['Grom', 0], ['Ursa', 1], ['Thrak', 0], ['Kira', 1], ['Brug', 0], ['Sheva', 1], ['Magnus', 0], ['Rokka', 1]],
@@ -157,6 +169,10 @@ D.FACTIONS = [
 ];
 D.FAC_IDX = {};
 D.FACTIONS.forEach((f, i) => { D.FAC_IDX[f.id] = i; });
+/* Fosos por su aspecto (water, thorns, runes, bog, lava, spikes); los combates guardan el aspecto (true: el foso de agua de antes) */
+D.MOATS = {};
+D.FACTIONS.forEach(f => { D.MOATS[f.moat.look] = f.moat; });
+D.moatOf = k => (k ? D.MOATS[k === true ? 'water' : k] || null : null);
 
 D.CASTLE_NAMES = ['Roca Alba', 'Valfrío', 'Puertaluz', 'Hondonada', 'Torreón Gris', 'Piedraluna', 'Vado Real', 'Cumbre Ceniza',
   'Mirador', 'Bastión Rojo', 'Robledal', 'Fuenteclara', 'Peñaoscura', 'Altozano', 'Sombravieja', 'Aguamansa'];
@@ -165,29 +181,37 @@ D.CASTLE_NAMES = ['Roca Alba', 'Valfrío', 'Puertaluz', 'Hondonada', 'Torreón G
 D.BUILDINGS = {
   hall1: { name: 'Salón del pueblo', icon: '🏠', cost: {}, req: [], desc: 'Produce 500 de oro al día.' },
   hall2: { name: 'Ayuntamiento', icon: '🏛️', cost: { gold: 2500 }, req: ['hall1'], desc: 'Produce 1000 de oro al día.' },
-  hall3: { name: 'Capitolio', icon: '👑', cost: { gold: 5000, crystal: 5 }, req: ['hall2', 'citadel'], desc: 'Produce 2000 de oro al día.' },
+  hall3: { name: 'Capitolio', icon: '👑', cost: { gold: 5000, rare: 5 }, req: ['hall2', 'citadel'], desc: 'Produce 2000 de oro al día.' },
   fort: { name: 'Fuerte', icon: '🧱', cost: { gold: 2000, wood: 10, ore: 10 }, req: [], desc: 'Muralla con puerta: en un asedio los atacantes deben derribarla con la catapulta o pasar volando.' },
-  citadel: { name: 'Ciudadela', icon: '🗼', cost: { gold: 2500, ore: 10 }, req: ['fort'], desc: '+50% de crecimiento semanal. Foso ante la muralla y torre central de flechas.' },
+  moat: { name: 'Foso', icon: '🌊', cost: { gold: 1500, ore: 5, rare: 2 }, req: ['fort'], desc: '' },
+  citadel: { name: 'Ciudadela', icon: '🗼', cost: { gold: 2500, ore: 10 }, req: ['fort'], desc: '+50% de crecimiento semanal. Torre central de flechas tras la muralla.' },
   castle: { name: 'Castillo', icon: '🏯', cost: { gold: 5000, wood: 10, ore: 10 }, req: ['citadel'], desc: '+100% de crecimiento semanal. Dos torres de flechas más en los extremos de la muralla.' },
   tavern: { name: 'Taberna', icon: '🍺', cost: { gold: 500, wood: 5 }, req: [], desc: 'Permite contratar héroes.' },
   market: { name: 'Mercado', icon: '⚖️', cost: { gold: 500, wood: 5 }, req: [], desc: 'Permite comprar y vender recursos.' },
   mage1: { name: 'Gremio de magos I', icon: '📖', cost: { gold: 1500, wood: 5, ore: 5 }, req: [], desc: 'Enseña hechizos de nivel 1 y recarga el maná de los héroes.' },
-  mage2: { name: 'Gremio de magos II', icon: '📗', cost: { gold: 2500, wood: 5, ore: 5, crystal: 4 }, req: ['mage1'], desc: 'Enseña hechizos de nivel 2.' },
-  mage3: { name: 'Gremio de magos III', icon: '📕', cost: { gold: 4000, wood: 5, ore: 5, crystal: 8 }, req: ['mage2'], desc: 'Enseña hechizos de nivel 3.' },
+  mage2: { name: 'Gremio de magos II', icon: '📗', cost: { gold: 2500, wood: 5, ore: 5, sulfur: 1, gems: 1, crystal: 1, mercury: 1 }, req: ['mage1'], desc: 'Enseña hechizos de nivel 2.' },
+  mage3: { name: 'Gremio de magos III', icon: '📕', cost: { gold: 4000, wood: 5, ore: 5, sulfur: 2, gems: 2, crystal: 2, mercury: 2 }, req: ['mage2'], desc: 'Enseña hechizos de nivel 3.' },
   dw1: { tier: 1, cost: { gold: 400, wood: 5 }, req: [] },
   dw2: { tier: 2, cost: { gold: 1000, wood: 5, ore: 5 }, req: ['dw1'] },
   dw3: { tier: 3, cost: { gold: 1500, wood: 5, ore: 10 }, req: ['dw2', 'fort'] },
   dw4: { tier: 4, cost: { gold: 2000, wood: 5, ore: 5 }, req: ['dw3'] },
-  dw5: { tier: 5, cost: { gold: 3000, wood: 10, ore: 10, crystal: 3 }, req: ['dw4', 'mage1'] },
-  dw6: { tier: 6, cost: { gold: 6000, wood: 15, ore: 15, crystal: 10 }, req: ['dw5', 'citadel'] },
+  dw5: { tier: 5, cost: { gold: 3000, wood: 10, ore: 10, rare: 3 }, req: ['dw4', 'mage1'] },
+  dw6: { tier: 6, cost: { gold: 6000, wood: 15, ore: 15, rare: 10 }, req: ['dw5', 'citadel'] },
   special: { special: true, cost: { gold: 2500, wood: 5, ore: 5 }, req: ['fort'] },
 };
-D.BUILD_ORDER = ['hall1', 'hall2', 'hall3', 'fort', 'citadel', 'castle', 'tavern', 'market', 'mage1', 'mage2', 'mage3', 'special', 'dw1', 'dw2', 'dw3', 'dw4', 'dw5', 'dw6'];
+D.BUILD_ORDER = ['hall1', 'hall2', 'hall3', 'fort', 'moat', 'citadel', 'castle', 'tavern', 'market', 'mage1', 'mage2', 'mage3', 'special', 'dw1', 'dw2', 'dw3', 'dw4', 'dw5', 'dw6'];
 D.bName = function (bid, fac) {
   const b = D.BUILDINGS[bid];
   if (b.tier) return 'Vivienda: ' + D.CR[D.FACTIONS[fac].creatures[b.tier - 1]].name;
   if (b.special) return D.FACTIONS[fac].special.name;
+  if (bid === 'moat') return D.FACTIONS[fac].moat.name;
   return b.name;
+};
+/* Coste de un edificio en un castillo: «rare» es el recurso raro de su facción */
+D.bCost = function (bid, fac) {
+  const out = {};
+  for (const [k, v] of Object.entries(D.BUILDINGS[bid].cost)) { const r = k === 'rare' ? D.FACTIONS[fac].rare : k; out[r] = (out[r] || 0) + v; }
+  return out;
 };
 D.bIcon = function (bid, fac) {
   const b = D.BUILDINGS[bid];
@@ -199,10 +223,11 @@ D.bDesc = function (bid, fac) {
   const b = D.BUILDINGS[bid];
   if (b.tier) { const c = D.CR[D.FACTIONS[fac].creatures[b.tier - 1]]; return `Permite reclutar ${c.name.toLowerCase()} (+${c.gr}/semana).`; }
   if (b.special) return D.FACTIONS[fac].special.desc;
+  if (bid === 'moat') return D.FACTIONS[fac].moat.desc;
   return b.desc;
 };
 D.HERO_COST = 2500;
-D.MARKET = { buy: { wood: 250, ore: 250, crystal: 500 }, sell: { wood: 75, ore: 75, crystal: 180 } };
+D.MARKET = { buy: { wood: 250, ore: 250, sulfur: 500, gems: 500, crystal: 500, mercury: 500 }, sell: { wood: 75, ore: 75, sulfur: 180, gems: 180, crystal: 180, mercury: 180 } };
 
 /* ---------- Hechizos ---------- */
 D.SPELLS = {
@@ -287,7 +312,10 @@ D.artTip = function (id) {
 D.MINES = {
   wood: { name: 'Aserradero', res: 'wood', amt: 2 },
   ore: { name: 'Cantera', res: 'ore', amt: 2 },
+  sulfur: { name: 'Mina de azufre', res: 'sulfur', amt: 1 },
+  gems: { name: 'Mina de gemas', res: 'gems', amt: 1 },
   crystal: { name: 'Mina de cristal', res: 'crystal', amt: 1 },
+  mercury: { name: 'Pozo de mercurio', res: 'mercury', amt: 1 },
   gold: { name: 'Mina de oro', res: 'gold', amt: 1000 },
 };
 D.SITES = {
@@ -362,12 +390,19 @@ D.skillTip = function (k, lv) {
 
 D.countWord = n => n < 5 ? 'Unos pocos (1-4)' : n < 10 ? 'Varios (5-9)' : n < 20 ? 'Un grupo (10-19)' : n < 50 ? 'Muchos (20-49)' : n < 100 ? 'Una horda (50-99)' : 'Una legión (100+)';
 D.DIFFICULTY = ['Fácil', 'Normal', 'Difícil', 'Experto'];
+/* rare: lo que se tiene del recurso raro de la facción; de los otros tres, la mitad */
 D.START_RES = [
-  { gold: 10000, wood: 20, ore: 20, crystal: 8 },
-  { gold: 7500, wood: 15, ore: 15, crystal: 5 },
-  { gold: 5000, wood: 10, ore: 10, crystal: 3 },
-  { gold: 3500, wood: 6, ore: 6, crystal: 2 },
+  { gold: 10000, wood: 20, ore: 20, rare: 8 },
+  { gold: 7500, wood: 15, ore: 15, rare: 5 },
+  { gold: 5000, wood: 10, ore: 10, rare: 3 },
+  { gold: 3500, wood: 6, ore: 6, rare: 2 },
 ];
+D.startRes = function (i, fac) {
+  const s = D.START_RES[i] || D.START_RES[1], own = D.FACTIONS[fac] ? D.FACTIONS[fac].rare : 'crystal';
+  const out = { gold: s.gold, wood: s.wood, ore: s.ore };
+  for (const r of D.RARE) out[r] = r === own ? s.rare : Math.floor(s.rare / 2);
+  return out;
+};
 /* Ventajas de la IA según la dificultad: ingresos, crecimiento de criaturas, recursos iniciales, días de tregua
    y lo segura que quiere estar antes de atacar (relación de fuerzas) */
 D.AI_LEVEL = [
