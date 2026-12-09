@@ -282,6 +282,10 @@ const Online = {
     // los nombres los fija el servidor (cada invitado elige el suyo al aceptar)
     for (const s of this.seats) if (typeof s.name === 'string' && G.players[s.idx]) G.players[s.idx].name = s.name;
     this.last = JSON.stringify(G);
+    // otro jugador eliminado en la jugada que llega (la propia derrota la cuenta resume)
+    if (prev && prev.gid === G.gid && !G.over) {
+      for (const p of G.players) if (!p.alive && prev.players[p.idx] && prev.players[p.idx].alive && p.idx !== this.seat) UI.eliminated(p);
+    }
     if (UI.sel && UI.sel.type === 'hero' && !Game.heroesOf(this.seat).some(h => h.id === UI.sel.id)) UI.sel = null;
     UI.path = null; UI.pathKey = null;
     R.fogDirty = true; R.dirty = true;

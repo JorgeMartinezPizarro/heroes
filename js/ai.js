@@ -1,9 +1,28 @@
 'use strict';
 /* IA del mapa de aventura */
 const AI = {
-  BUILD_PRIO: ['dw2', 'fort', 'dw3', 'hall2', 'dw4', 'mage1', 'dw5', 'citadel', 'hall3', 'dw6', 'castle', 'special', 'mage2', 'market', 'mage3'],
+  // primero la economía y las viviendas; la Ciudadela y el Castillo pronto, que multiplican el crecimiento
+  BUILD_PRIO: ['dw2', 'hall2', 'fort', 'dw3', 'dw4', 'citadel', 'mage1', 'dw5', 'hall3', 'castle', 'dw6', 'special', 'mage2', 'market', 'mage3'],
+  /* El héroe principal (el más fuerte) lleva el ejército; los demás exploran y recogen */
+  mainHero(pid) {
+    let best = null;
+    for (const h of Game.heroesOf(pid)) if (!best || Game.heroStr(h) > Game.heroStr(best)) best = h;
+    return best;
+  },
   /* Nivel de la IA: 0 fácil … 3 experto */
   lvl() { return G.settings.difficulty || 0; },
+  /* Habilidad al subir de nivel: las de combate primero, y mejor subir una que ya conoce */
+  SKILL_PRIO: [
+    { ataque: 10, armadura: 10, logistica: 8, arqueria: 7, balistica: 6, primeros: 5, resistencia: 5, aprendizaje: 4, finanzas: 4, exploracion: 3, hechiceria: 3, misticismo: 2 },
+    { hechiceria: 10, armadura: 8, misticismo: 7, logistica: 7, resistencia: 6, ataque: 6, arqueria: 5, aprendizaje: 5, primeros: 5, balistica: 4, finanzas: 4, exploracion: 3 },
+  ],
+  pickSkill(h, opts) {
+    if (!opts || !opts.length) return null;
+    const pr = this.SKILL_PRIO[h.cls] || this.SKILL_PRIO[0];
+    const shooters = h.army.some(s => s && D.CR[s.cid].shots);
+    const sc = k => (pr[k] || 1) + (Game.skill(h, k) ? 3 : 0) + (k === 'arqueria' && shooters ? 3 : 0) + (k === 'hechiceria' && !h.spells.length ? -4 : 0);
+    return opts.slice().sort((a, b) => sc(b) - sc(a))[0];
+  },
 
   async turn(p) {
     const pid = p.idx;
@@ -31,6 +50,8 @@ const AI = {
 
   buildIn(c, p) {
     if (c.builtToday) return;
+    // sin taberna en ningún castillo no se pueden contratar héroes
+    if (!c.built.tavern && !Game.castlesOf(p.idx).some(q => q.built.tavern) && Game.canBuild(c, 'tavern').ok) { Game.build(c, 'tavern'); return; }
     let tried = 0;
     for (const bid of this.BUILD_PRIO) {
       if (c.built[bid]) continue;
@@ -42,17 +63,24 @@ const AI = {
   },
   recruitIn(c, p) {
     const h = Game.heroAt(c.x, c.y), gar = Game.garArmy(c);
-    const target = h && h.owner === c.owner && !this.threatTo(c) ? h.army : gar;
+    // lo reclutado va al héroe principal; si es otro, se queda en la guarnición para cuando vuelva el principal
+    const target = h && h.owner === c.owner && !this.threatTo(c) && h === this.mainHero(c.owner) ? h.army : gar;
+    // sin ningún héroe, se guarda el oro para contratar uno
+    const keep = Game.heroesOf(p.idx).length ? 0 : D.HERO_COST;
     for (let t = D.TIERS; t >= 1; t--) {
       if (!c.avail[t - 1]) continue;
-      const got = Game.recruit(c, t, c.avail[t - 1], t === 1 ? gar : target);
-      if (!got && target !== gar) Game.recruit(c, t, c.avail[t - 1], gar);
+      const cr = D.CR[D.FACTIONS[c.fac].creatures[t - 1]];
+      const n = Math.min(c.avail[t - 1], Math.floor(Math.max(0, p.res.gold - keep) / cr.gold));
+      if (n <= 0) continue;
+      const got = Game.recruit(c, t, n, t === 1 ? gar : target);
+      if (!got && target !== gar) Game.recruit(c, t, n, gar);
     }
   },
   hire(p) {
     const n = Game.heroesOf(p.idx).length, L = this.lvl();
-    const want = Math.min(L >= 2 ? 4 : 3, 1 + Math.floor(G.day / (L >= 2 ? 6 : 9)));
-    if (n >= want || p.res.gold < D.HERO_COST + (L >= 2 ? 1000 : 1500)) return;
+    // pronto un segundo héroe que recoja recursos y tome minas mientras el principal lucha
+    const want = Math.min(L >= 2 ? 4 : 3, 1 + (G.day >= 3 ? 1 : 0) + Math.floor(G.day / (L >= 2 ? 8 : 12)));
+    if (n >= want || p.res.gold < D.HERO_COST + (n === 0 ? 0 : L >= 2 ? 1000 : 1500)) return;
     for (const c of Game.castlesOf(p.idx)) {
       if (Game.canHire(c, p)) continue;
       const k = p.tavern[0] && p.tavern[0].fac === p.fac ? 0 : 1;
@@ -95,6 +123,16 @@ const AI = {
     if (!c || c.type !== 'castle' || c.owner !== h.owner) return;
     // con un enemigo cerca, la guarnición se queda a defender
     if (this.threatTo(c) > 0) { this.recruitIn(c, G.players[h.owner]); return; }
+    const main = this.mainHero(h.owner);
+    if (main && main !== h) {
+      // un héroe secundario deja sus mejores tropas en la guarnición para el principal y sigue con lo justo
+      for (let i = 0; i < 7; i++) {
+        const s = h.army[i];
+        if (s && D.CR[s.cid].tier >= 3 && Game.armyCount(h.army) > 1 && Game.armyAdd(Game.garArmy(c), s.cid, s.n)) h.army[i] = null;
+      }
+      this.recruitIn(c, G.players[h.owner]);
+      return;
+    }
     // se lleva las tropas de nivel 2+; las de nivel 1 defienden el castillo
     for (let i = 0; i < 7; i++) {
       const s = c.garrison[i];
@@ -104,10 +142,11 @@ const AI = {
     this.recruitIn(c, G.players[h.owner]);
   },
 
-  valueOf(o, h, myStr) {
+  valueOf(o, h, myStr, main) {
     const pid = h.owner, p = G.players[pid];
     switch (o.type) {
-      case 'res': return o.amt * D.RES_VALUE[o.res] * (o.res !== 'gold' && p.res[o.res] < 10 ? 1.5 : 1);
+      // los montones de recursos valen algo más que su precio: además de los recursos, no dejárselos al rival
+      case 'res': return o.amt * D.RES_VALUE[o.res] * 1.5 * (o.res !== 'gold' && p.res[o.res] < 10 ? 1.5 : 1);
       case 'urn': return 900;
       case 'chest': return 1400;
       case 'campfire': return 1000;
@@ -127,7 +166,7 @@ const AI = {
         let v = ms * 0.35;
         for (const q of G.objects) {
           if (q === o || q.type === 'monster' || q.type === 'castle') continue;
-          if (U.cheb(q.x, q.y, o.x, o.y) <= 2) v += this.valueOf(q, h, myStr) * 0.6;
+          if (U.cheb(q.x, q.y, o.x, o.y) <= 2) v += this.valueOf(q, h, myStr, main) * 0.6;
         }
         return v;
       }
@@ -136,7 +175,9 @@ const AI = {
           if (Game.heroAt(o.x, o.y)) return 0;
           const th = this.threatTo(o, 10);
           if (th > Game.castleStr(o) && myStr > th * 0.7) return 8000;
-          const g = Game.armyValue(Game.garArmy(o));
+          // a recoger tropas vuelve el principal; los demás, solo a dejar las suyas si llevan muchas
+          if (!main) return Game.armyValue(h.army.map(s => s && D.CR[s.cid].tier >= 3 ? s : null)) > 3000 ? 1500 : 0;
+          const g = Game.armyValue(Game.garArmy(o).map(s => s && D.CR[s.cid].tier >= 2 ? s : null));
           const canBuy = o.avail.some((n, i) => n > 0 && p.res.gold >= D.CR[D.FACTIONS[o.fac].creatures[i]].gold);
           return g * 0.6 + (canBuy ? 1200 : 0);
         }
@@ -170,29 +211,36 @@ const AI = {
     return 0;
   },
 
+  PICKUP: { res: 1, urn: 1, chest: 1, campfire: 1, wagon: 1, remains: 1, art: 1, mine: 1 },
   plan(h) {
     const dj = Game.dijkstra(h);
     const myStr = Game.heroStr(h);
     const mm = Game.maxMove(h);
+    const main = this.mainHero(h.owner) === h;
     let best = null;
-    const consider = (tx, ty, val, dist) => {
+    const consider = (tx, ty, val, dist, pickup) => {
       if (val <= 0 || !isFinite(dist)) return;
       if (dist > mm * 5) return;
       const days = dist / mm;
-      const score = val / (1 + days * 1.4);
+      let score = val / (1 + days * 1.4);
+      // lo que se puede recoger hoy mismo, mejor no dejarlo para luego
+      if (pickup && dist <= h.move) score *= 1.6;
       if (!best || score > best.score) best = { tx, ty, score };
     };
     for (const o of G.objects) {
       let d = dj.dist[Game.idx(o.x, o.y)];
       if (o.type === 'monster' && !isFinite(d)) { const a = Game.monsterApproach(dj, o); d = a ? a.d : Infinity; }
       if (!isFinite(d)) continue;
-      let v = this.valueOf(o, h, myStr);
+      let v = this.valueOf(o, h, myStr, main);
+      const pickup = !!this.PICKUP[o.type];
+      // los héroes secundarios se dedican sobre todo a recoger
+      if (!main && pickup) v *= 1.5;
       // un tesoro vigilado solo interesa si puede con el guardián
       if (v > 0 && o.type !== 'monster' && o.type !== 'castle') {
         const gd = Game.guardOf(o);
         if (gd) { const ms = Game.monsterStr(gd); v = myStr < ms * Game.aiLevel().fight ? 0 : v + ms * 0.3; }
       }
-      consider(o.x, o.y, v, d);
+      consider(o.x, o.y, v, d, pickup);
     }
     for (const e of G.heroes) {
       // en línea, a un jugador que no tiene la partida abierta no se le ataca

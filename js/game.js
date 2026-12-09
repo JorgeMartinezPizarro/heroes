@@ -71,15 +71,49 @@ const Game = {
   },
   stat(h, k) { return h[k] + this.bonus(h)[k]; },
   maxMana(h) { return 10 * this.stat(h, 'int'); },
-  manaRegen(h) { return 2 + this.stat(h, 'int'); },
+  manaRegen(h) { return 2 + this.stat(h, 'int') + this.skillVal(h, 'misticismo'); },
   maxMove(h) {
     let slow = 99;
     for (const s of h.army) if (s) slow = Math.min(slow, D.CR[s.cid].spd);
     if (slow === 99) slow = 4;
     const b = this.bonus(h);
-    return 1300 + 50 * Math.min(slow + b.speed, 10) + b.move;
+    return Math.round((1300 + 50 * Math.min(slow + b.speed, 10) + b.move) * (1 + this.skillVal(h, 'logistica') / 100));
   },
-  vision(h) { return 5 + this.bonus(h).vision; },
+  vision(h) { return 5 + this.bonus(h).vision + this.skillVal(h, 'exploracion'); },
+
+  /* ---------- Habilidades ---------- */
+  skill(h, k) { const s = h && h.skills ? h.skills.find(x => x.k === k) : null; return s ? s.lv : 0; },
+  skillVal(h, k) { return D.skillVal(k, this.skill(h, k)); },
+  startSkills(h) { return [{ k: D.START_SKILL[D.FACTIONS[h.fac].id][h.cls], lv: 1 }]; },
+  learnSkill(h, k) {
+    if (!k || !D.SKILLS[k]) return;
+    if (!h.skills) h.skills = [];
+    const s = h.skills.find(x => x.k === k);
+    if (s) s.lv = Math.min(3, s.lv + 1);
+    else if (h.skills.length < D.SKILL_MAX) h.skills.push({ k, lv: 1 });
+  },
+  /* Las dos habilidades que se ofrecen al subir de nivel: si puede, un nivel más de una que ya conoce y una nueva.
+     rng: los dados (los del combate en directo, para que los dos navegadores ofrezcan lo mismo) */
+  skillOptions(h, rng) {
+    const known = h.skills || [], w = k => D.SKILLS[k].w[h.cls] || 1;
+    const up = known.filter(s => s.lv < 3).map(s => s.k);
+    const fresh = known.length < D.SKILL_MAX ? Object.keys(D.SKILLS).filter(k => !known.some(s => s.k === k)) : [];
+    const out = [];
+    const take = list => {
+      list = list.filter(k => !out.includes(k));
+      if (list.length) out.push(list[U.weighted(list.map(w), rng)]);
+    };
+    take(up); take(fresh);
+    if (out.length < 2) { take(up); take(fresh); }
+    return out.slice(0, 2);
+  },
+  /* Mejora de un nivel: un atributo y una habilidad (en partidas antiguas, solo el nombre del atributo) */
+  applyLevel(h, pk) {
+    if (typeof pk === 'string') pk = { st: pk };
+    if (!pk) return;
+    if (['att', 'def', 'int', 'pow'].includes(pk.st)) h[pk.st]++;
+    if (pk.sk) this.learnSkill(h, pk.sk);
+  },
 
   createHero(fac, cls) {
     if (cls === undefined) cls = U.ri(0, 1);
@@ -94,6 +128,7 @@ const Game = {
       owner: -1, x: -1, y: -1, level: 1, xp: 0, mana: 0, move: 0,
       army: new Array(7).fill(null), arts: [], spells: cls === 1 ? ['flecha'] : [], dest: null,
     }, st);
+    h.skills = this.startSkills(h);
     h.mana = this.maxMana(h);
     this.starterArmy(h, false);
     return h;
@@ -163,11 +198,14 @@ const Game = {
   },
   castleStr(c) {
     const gh = this.garrisonHero(c);
-    let v = (gh ? this.heroStr(gh) : this.armyValue(c.garrison)) * (c.built.fort ? 1.3 : 1);
+    const wall = this.wallFactor(c);
+    let v = (gh ? this.heroStr(gh) : this.armyValue(c.garrison)) * wall;
     const h = this.heroAt(c.x, c.y);
-    if (h && h.owner === c.owner) v += this.heroStr(h) * (c.built.fort ? 1.15 : 1);
+    if (h && h.owner === c.owner) v += this.heroStr(h) * (1 + (wall - 1) / 2);
     return v;
   },
+  /* Muralla, foso y torres: lo que valen de más los defensores de un castillo (con la Ciudadela y el Castillo, algo más) */
+  wallFactor(c) { return c && c.built ? (c.built.fort ? 1.3 : 1) * (c.built.citadel ? 1.1 : 1) * (c.built.castle ? 1.1 : 1) : 1; },
   monsterStr(o) { return o.n * D.unitValue(o.cid); },
   threat(myStr, theirStr) {
     const r = myStr / Math.max(1, theirStr);
@@ -497,7 +535,7 @@ const Game = {
         if (o.visited[h.id]) return this.note(h, s.name, 'El árbol ya te ha enseñado todo lo que sabe.');
         o.visited[h.id] = 1;
         if (human) await UI.msg(s.name, `<div class="bigIcon">${Art.img(Art.spr('obj_tree'), 4)}</div>Las hojas doradas susurran saberes antiguos: <b>${U.esc(h.name)} sube de nivel</b>.`);
-        return this.gainXp(h, D.xpForLevel(h.level + 1) - h.xp);
+        return this.gainXp(h, D.xpForLevel(h.level + 1) - h.xp, true);
       }
       case 'shrine': {
         const sp = D.SPELLS[o.spell];
@@ -565,7 +603,7 @@ const Game = {
     if (p.type === 'human') await UI.msg('¡Castillo conquistado!', `<div class="bigIcon">${Art.img(Art.castle(c.fac, c.owner), 4)}</div><b>${U.esc(c.name)}</b> (${D.FACTIONS[c.fac].name}) ahora te pertenece.`);
     else if (this.isHuman(prev)) await UI.msg('Castillo perdido', `<div class="bigIcon">${Art.img(Art.castle(c.fac, c.owner), 4)}</div>${p.name} ha conquistado <b>${U.esc(c.name)}</b>.`);
     this.tell(prev, `${p.name} te ha conquistado ${c.name}.`);
-    this.checkElimination();
+    await this.checkElimination();
   },
   visitCastle(h, c) {
     const msgs = [];
@@ -628,7 +666,7 @@ const Game = {
       const what = def.hero ? `tu héroe ${def.hero.name}${def.castle ? ' en ' + def.castle.name : ''}` : def.castle ? `la guarnición de ${def.castle.name}` : 'tus tropas';
       this.tell(def.owner, res.winner === 0 ? `${who} venció a ${what}.` : `${what[0].toUpperCase() + what.slice(1)} resistió el ataque de ${who}.`);
     }
-    this.checkElimination();
+    await this.checkElimination();
     UI.refresh();
     return { attackerWon: res.winner === 0 };
   },
@@ -685,10 +723,10 @@ const Game = {
       win.xp += xp;
       if (this.isHuman(win.owner)) R.float(win.x, win.y, `+${xp}`, null, Art.trim(Art.spr('ui_star')));
       // las mejoras de nivel las ha elegido el dueño del héroe en su navegador
-      for (const st of picks) { win.level++; win[st]++; }
+      for (const pk of picks) { win.level++; this.applyLevel(win, pk); }
     }
     delete G.battle;
-    this.checkElimination();
+    await this.checkElimination();
     UI.refresh();
     const then = B.then, tc = then && this.obj(then.castle);
     if (res.winner === 0 && tc && G.heroes.includes(h) && !G.over) {
@@ -700,17 +738,19 @@ const Game = {
     Online.push().then(() => Online.battleClose(B.bid));
     return { attackerWon: res.winner === 0, handled: true };
   },
-  async gainXp(h, amt) {
-    amt = Math.round(amt || 0);
+  /* raw: sin el extra de Aprendizaje (el Árbol del conocimiento da justo un nivel) */
+  async gainXp(h, amt, raw) {
+    amt = Math.round((amt || 0) * (raw ? 1 : 1 + this.skillVal(h, 'aprendizaje') / 100));
     if (amt <= 0) return;
     h.xp += amt;
     if (this.isHuman(h.owner)) R.float(h.x, h.y, `+${amt}`, null, Art.trim(Art.spr('ui_star')));
     while (h.xp >= D.xpForLevel(h.level + 1)) {
       h.level++;
-      const opts = this.levelOptions(h);
-      let st = opts[0];
-      if (this.isHuman(h.owner)) st = await UI.levelUp(h, opts);
-      h[st]++;
+      const opts = this.levelOptions(h), sk = this.skillOptions(h);
+      let pk = { st: opts[0], sk: AI.pickSkill(h, sk) };
+      // si el diálogo se cierra sin elegir (otra pantalla lo cerró), se queda con la mejora por defecto
+      if (this.isHuman(h.owner)) pk = (await UI.levelUp(h, opts, sk)) || pk;
+      this.applyLevel(h, pk);
     }
   },
   levelOptions(h) {
@@ -731,7 +771,7 @@ const Game = {
       if (c.built.special && sp.income) for (const [k, v] of Object.entries(sp.income)) r[k] += v;
     }
     for (const o of G.objects) if (o.type === 'mine' && o.owner === pid) r[D.MINES[o.kind].res] += D.MINES[o.kind].amt;
-    for (const h of this.heroesOf(pid)) r.gold += this.bonus(h).gold;
+    for (const h of this.heroesOf(pid)) r.gold += this.bonus(h).gold + this.skillVal(h, 'finanzas');
     const p = G.players[pid];
     if (p.type === 'ai') {
       const f = this.aiLevel().income;
@@ -923,6 +963,8 @@ const Game = {
     }
     if (!G.gid) G.gid = this.newId();
     if (G.turnNo === undefined) G.turnNo = 0;
+    // habilidades (desde la versión 3): cada héroe empieza con la de su clase
+    for (const h of G.heroes.concat(...G.players.map(p => p.tavern || []))) if (h && !h.skills) h.skills = this.startSkills(h);
     for (const h of G.heroes) {
       if (h.garrison === undefined) h.garrison = null;
       if (h.guard) { const c = this.objAt(h.x, h.y); if (c && c.type === 'castle' && c.owner === h.owner) this.enterGarrison(h, c); }
@@ -939,13 +981,15 @@ const Game = {
     for (const p of G.players) if (p.alive) this.refreshTavern(p);
     G.newWeek = true;
   },
-  checkElimination() {
+  async checkElimination() {
     if (G.over) return;
     let meOut = false;
+    const out = [];
     for (const p of G.players) {
       if (!p.alive) continue;
       if (this.castlesOf(p.idx).length === 0 && this.heroesOf(p.idx).length === 0) {
         p.alive = false;
+        out.push(p);
         UI.feed(`${p.name} ha sido eliminado.`);
         if (G.online && this.isHuman(p.idx)) meOut = true;
       }
@@ -956,5 +1000,8 @@ const Game = {
     else if (alive.length === 1) { G.over = true; UI.gameOver(true, alive[0]); }
     else if (meOut) UI.gameOver(false);   // en línea: los demás siguen jugando
     if (G.over && G.online) Online.push();
+    // si la partida sigue, cada eliminación se anuncia en el centro de la pantalla y se espera a que se lea
+    // (la propia derrota en línea ya la cuenta gameOver)
+    if (!G.over) for (const p of out) if (!(G.online && this.isHuman(p.idx))) await UI.eliminated(p);
   },
 };

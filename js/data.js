@@ -166,9 +166,9 @@ D.BUILDINGS = {
   hall1: { name: 'Salón del pueblo', icon: '🏠', cost: {}, req: [], desc: 'Produce 500 de oro al día.' },
   hall2: { name: 'Ayuntamiento', icon: '🏛️', cost: { gold: 2500 }, req: ['hall1'], desc: 'Produce 1000 de oro al día.' },
   hall3: { name: 'Capitolio', icon: '👑', cost: { gold: 5000, crystal: 5 }, req: ['hall2', 'citadel'], desc: 'Produce 2000 de oro al día.' },
-  fort: { name: 'Fuerte', icon: '🧱', cost: { gold: 2000, wood: 10, ore: 10 }, req: [], desc: 'Murallas: los defensores ganan +3 de defensa.' },
-  citadel: { name: 'Ciudadela', icon: '🗼', cost: { gold: 2500, ore: 10 }, req: ['fort'], desc: '+50% de crecimiento semanal y una torre de flechas.' },
-  castle: { name: 'Castillo', icon: '🏯', cost: { gold: 5000, wood: 10, ore: 10 }, req: ['citadel'], desc: '+100% de crecimiento semanal y dos torres de flechas.' },
+  fort: { name: 'Fuerte', icon: '🧱', cost: { gold: 2000, wood: 10, ore: 10 }, req: [], desc: 'Muralla con puerta: en un asedio los atacantes deben derribarla con la catapulta o pasar volando.' },
+  citadel: { name: 'Ciudadela', icon: '🗼', cost: { gold: 2500, ore: 10 }, req: ['fort'], desc: '+50% de crecimiento semanal. Foso ante la muralla y torre central de flechas.' },
+  castle: { name: 'Castillo', icon: '🏯', cost: { gold: 5000, wood: 10, ore: 10 }, req: ['citadel'], desc: '+100% de crecimiento semanal. Dos torres de flechas más en los extremos de la muralla.' },
   tavern: { name: 'Taberna', icon: '🍺', cost: { gold: 500, wood: 5 }, req: [], desc: 'Permite contratar héroes.' },
   market: { name: 'Mercado', icon: '⚖️', cost: { gold: 500, wood: 5 }, req: [], desc: 'Permite comprar y vender recursos.' },
   mage1: { name: 'Gremio de magos I', icon: '📖', cost: { gold: 1500, wood: 5, ore: 5 }, req: [], desc: 'Enseña hechizos de nivel 1 y recarga el maná de los héroes.' },
@@ -225,9 +225,9 @@ D.spellAmount = (sp, pow) => {
   if (s.kind === 'buff') return s.amt + Math.sign(s.amt) * Math.floor(pow / 4);
   return s.base + s.per * pow;
 };
-D.spellDesc = function (sp, pow) {
+D.spellDesc = function (sp, pow, mul) {
   const s = D.SPELLS[sp];
-  const v = D.spellAmount(sp, pow);
+  const v = s.kind === 'buff' ? D.spellAmount(sp, pow) : Math.round(D.spellAmount(sp, pow) * (mul || 1));
   const dur = D.spellDuration(pow);
   switch (s.kind) {
     case 'dmg': return `Inflige ${v} de daño a una tropa enemiga.`;
@@ -322,6 +322,44 @@ D.xpForLevel = function (L) {
 };
 D.LEVEL_WEIGHTS = [{ att: 35, def: 35, int: 15, pow: 15 }, { att: 15, def: 15, int: 35, pow: 35 }];
 
+/* ---------- Habilidades ----------
+   Cada héroe aprende como mucho 4, con tres niveles (básico, avanzado, experto). Al subir de nivel elige
+   un atributo y una habilidad: una nueva si le queda hueco o un nivel más de una que ya conoce.
+   v: valor de cada nivel · w: peso al ofrecerla a un héroe de fuerza y a uno de magia */
+D.SKILL_MAX = 4;
+D.SKILL_LV = ['', 'Básico', 'Avanzado', 'Experto'];
+D.SKILLS = {
+  logistica: { name: 'Logística', icon: 'art_botas', v: [10, 20, 30], w: [5, 3], desc: v => `+${v}% de movimiento en el mapa.` },
+  exploracion: { name: 'Exploración', icon: 'art_catalejo', v: [1, 2, 3], w: [3, 3], desc: v => `+${v} de radio de visión en el mapa.` },
+  finanzas: { name: 'Finanzas', icon: 'art_bolsa', v: [100, 200, 350], w: [3, 3], desc: v => `+${v} de oro al día.` },
+  aprendizaje: { name: 'Aprendizaje', icon: 'art_tomo', v: [10, 20, 30], w: [3, 4], desc: v => `+${v}% de experiencia.` },
+  ataque: { name: 'Ataque', icon: 'art_hacha', v: [10, 20, 30], w: [6, 2], desc: v => `+${v}% de daño cuerpo a cuerpo de sus tropas.` },
+  arqueria: { name: 'Tiro con arco', icon: 'sk_arco', v: [10, 25, 50], w: [5, 2], desc: v => `+${v}% de daño a distancia de sus tropas.` },
+  armadura: { name: 'Armadura', icon: 'art_yelmo', v: [5, 10, 15], w: [6, 3], desc: v => `−${v}% de daño recibido por sus tropas.` },
+  primeros: { name: 'Primeros auxilios', icon: 'sk_cruz', v: [10, 20, 30], w: [3, 4], desc: v => `Tras ganar un combate recupera el ${v}% de sus criaturas caídas.` },
+  balistica: {
+    name: 'Balística', icon: 'sk_catapulta', v: [1, 2, 3], w: [4, 2],
+    desc: v => ['', 'En un asedio eliges el blanco de la catapulta.', 'Eliges el blanco y la catapulta dispara dos veces por ronda.', 'Eliges el blanco, dos disparos por ronda y la catapulta nunca falla.'][v],
+  },
+  hechiceria: { name: 'Hechicería', icon: 'art_varita', v: [15, 30, 50], w: [1, 6], desc: v => `+${v}% al daño y la curación de sus hechizos.` },
+  misticismo: { name: 'Misticismo', icon: 'art_orbe', v: [2, 4, 6], w: [1, 5], desc: v => `+${v} de maná recuperado cada día.` },
+  resistencia: { name: 'Resistencia', icon: 'sk_resist', v: [15, 30, 50], w: [3, 4], desc: v => `−${v}% de daño de los hechizos enemigos a sus tropas.` },
+};
+/* Habilidad con la que empieza cada clase (de fuerza, de magia) de cada facción */
+D.START_SKILL = {
+  alba: ['armadura', 'primeros'], bosque: ['arqueria', 'exploracion'], torre: ['finanzas', 'hechiceria'],
+  necro: ['ataque', 'aprendizaje'], abismo: ['logistica', 'misticismo'], clanes: ['balistica', 'resistencia'],
+};
+D.skillVal = (k, lv) => (lv > 0 ? D.SKILLS[k].v[Math.min(3, lv) - 1] : 0);
+D.skillTip = function (k, lv) {
+  const S = D.SKILLS[k];
+  let h = `<div class="tipHead">${typeof Art !== 'undefined' ? Art.uiImg(S.icon, 2) : ''}<b>${S.name}</b></div>`;
+  if (lv) h += ` <span class="muted">· ${D.SKILL_LV[lv]}</span><br>${S.desc(D.skillVal(k, lv))}`;
+  for (let l = 1; l <= 3; l++) if (l !== lv) h += `<br><span class="muted">${D.SKILL_LV[l]}: ${S.desc(D.skillVal(k, l))}</span>`;
+  if (k === 'balistica' && !lv) h += '<br><span class="muted">Sin ella, la catapulta apunta al azar y falla a menudo.</span>';
+  return h;
+};
+
 D.countWord = n => n < 5 ? 'Unos pocos (1-4)' : n < 10 ? 'Varios (5-9)' : n < 20 ? 'Un grupo (10-19)' : n < 50 ? 'Muchos (20-49)' : n < 100 ? 'Una horda (50-99)' : 'Una legión (100+)';
 D.DIFFICULTY = ['Fácil', 'Normal', 'Difícil', 'Experto'];
 D.START_RES = [
@@ -334,7 +372,7 @@ D.START_RES = [
    y lo segura que quiere estar antes de atacar (relación de fuerzas) */
 D.AI_LEVEL = [
   { income: 0.85, growth: 1, start: 1, truce: 10, attack: 1.6, fight: 1.6 },
-  { income: 1, growth: 1, start: 1, truce: 6, attack: 1.35, fight: 1.5 },
-  { income: 1.25, growth: 1.15, start: 0, truce: 3, attack: 1.2, fight: 1.35 },
-  { income: 1.5, growth: 1.3, start: 0, truce: 1, attack: 1.1, fight: 1.25 },
+  { income: 1.1, growth: 1.1, start: 1, truce: 6, attack: 1.35, fight: 1.5 },
+  { income: 1.35, growth: 1.3, start: 0, truce: 3, attack: 1.2, fight: 1.35 },
+  { income: 1.6, growth: 1.5, start: 0, truce: 1, attack: 1.1, fight: 1.25 },
 ];

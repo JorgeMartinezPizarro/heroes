@@ -6,6 +6,9 @@ const Combat = (() => {
   const HXW = 32, HXH = 36, SL = 8, RSTEP = HXH - SL, TOPA = 40;
   const BW = W * HXW + HXW / 2, BH = TOPA + (H - 1) * RSTEP + HXH;
   const RANGE = 7;                  // más allá, los disparos hacen la mitad de daño
+  /* Asedio: muralla en la columna 9 con la puerta en la fila central, foso delante (Ciudadela)
+     y dos torres detrás de los extremos de la muralla (Castillo) */
+  const WALL_X = 9, MOAT_X = 8, GATE_Y = 4;
   let S = 2;                        // píxeles de pantalla por píxel de arte
   let cb = null;
   let view = null;
@@ -85,11 +88,21 @@ const Combat = (() => {
   const inb = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
   const alive = side => cb.stacks.filter(s => s.alive && (side === undefined || s.side === side));
   const at = (x, y) => cb.stacks.find(s => s.alive && s.x === x && s.y === y);
-  const blocked = (x, y, self) => !inb(x, y) || cb.obst.has(x + ',' + y) || cb.stacks.some(s => s.alive && s !== self && s.x === x && s.y === y);
+  const pieceAt = (x, y) => (cb.siege && cb.siege.pieces.find(p => p.cells.some(c => c[0] === x && c[1] === y))) || null;
+  const isMoat = (x, y) => !!(cb.siege && cb.siege.moat && x === MOAT_X && y !== GATE_Y);
+  // la muralla y las torres en pie cortan el paso; la puerta, solo a los atacantes
+  const wallBlocks = (x, y, side) => { const p = pieceAt(x, y); return !!p && p.hp > 0 && !(p.kind === 'gate' && side === 1); };
+  const blocked = (x, y, self) => !inb(x, y) || cb.obst.has(x + ',' + y) || (!!cb.siege && wallBlocks(x, y, self ? self.side : 0))
+    || cb.stacks.some(s => s.alive && s !== self && s.x === x && s.y === y);
+  // disparo desde fuera contra una tropa tras la muralla, con el tramo de su fila en pie
+  const behindWall = (a, t) => { if (!cb.siege || a.x >= WALL_X || t.x <= WALL_X) return false; const p = pieceAt(WALL_X, t.y); return !!p && p.hp > 0; };
+  const cap = t => t[0].toUpperCase() + t.slice(1);
+  const toName = p => (p.name.startsWith('el ') ? 'al ' + p.name.slice(3) : 'a ' + p.name);   // «disparar al tramo…», «a la puerta»
   const effSum = (s, stat) => s.effects.reduce((t, e) => t + (e.stat === stat ? e.amt : 0), 0);
   const sAtt = s => Math.max(0, s.d.att + cb.hstat[s.side].att + effSum(s, 'att'));
   const sDef = s => {
-    let d = s.d.def + cb.hstat[s.side].def + effSum(s, 'def') + (s.side === 1 && cb.fort ? 3 : 0);
+    // el foso resta defensa a quien está dentro (los que vuelan no lo notan)
+    let d = s.d.def + cb.hstat[s.side].def + effSum(s, 'def') + (s.side === 1 && cb.fort && !cb.siege ? 3 : 0) - (isMoat(s.x, s.y) && !s.d.fly ? 3 : 0);
     if (s.defending) d *= 1.3;
     return Math.max(0, d);
   };
@@ -127,15 +140,21 @@ const Combat = (() => {
       castle: o.castle || null,
       fort: !!(o.castle && o.castle.built.fort),
       towers: o.castle ? (o.castle.built.citadel ? 1 : 0) + (o.castle.built.castle ? 1 : 0) : 0,
+      siege: o.castle && o.castle.built.fort ? makeSiege(o.castle.built) : null,
       terrain: o.terrain || 0, cast: [0, 0], auto: [false, false], hstat: [], human: [],
       pending: [], waitList: [], active: null, visible: false, monster: !!o.def.monster,
       day: G.day, bgSeed: U.ri(1, 999), rng: makeRng((Math.random() * 2147483647) | 0), net: null, local: -1, peer: -1,
     };
     for (let side = 0; side < 2; side++) {
       const h = cb.heroes[side];
+      // habilidades: % de daño cuerpo a cuerpo y a distancia, % menos de daño recibido, % de efecto de los hechizos,
+      // % menos de daño de hechizos enemigos, % de criaturas recuperadas al ganar y nivel de Balística
       cb.hstat[side] = h ? {
         att: Game.stat(h, 'att'), def: Game.stat(h, 'def'), pow: Game.stat(h, 'pow'),
         speed: Game.bonus(h).speed, hp: Game.bonus(h).hp,
+        melee: Game.skillVal(h, 'ataque'), ranged: Game.skillVal(h, 'arqueria'), armor: Game.skillVal(h, 'armadura'),
+        sorc: Game.skillVal(h, 'hechiceria'), resist: Game.skillVal(h, 'resistencia'), heal: Game.skillVal(h, 'primeros'),
+        ballis: Game.skill(h, 'balistica'),
       } : { att: 0, def: 0, pow: 0, speed: 0, hp: 0 };
       cb.human[side] = Game.isHuman(cb.owners[side]);
       const list = [];
@@ -153,9 +172,22 @@ const Combat = (() => {
     }
     const nObs = U.ri(2, 5);
     for (let i = 0; i < nObs * 3 && cb.obst.size < nObs; i++) {
-      const x = U.ri(2, W - 3), y = U.ri(0, H - 1);
+      const x = U.ri(2, cb.siege ? MOAT_X - 2 : W - 3), y = U.ri(0, H - 1);
       cb.obst.add(x + ',' + y);
     }
+  }
+
+  /* Defensas del castillo según su nivel. hp: 2 en pie, 1 dañada, 0 derribada (escombros: se pasa por encima) */
+  function makeSiege(b) {
+    const S = { moat: !!b.citadel, keep: !!b.citadel, pieces: [] };
+    const add = (kind, nm, fem, cells) => S.pieces.push({ id: S.pieces.length + 1, kind, name: nm, fem, cells, hp: 2 });
+    add('wall', 'el tramo norte de la muralla', 0, [[WALL_X, 0], [WALL_X, 1]]);
+    add('wall', 'el tramo centro-norte de la muralla', 0, [[WALL_X, 2], [WALL_X, 3]]);
+    add('gate', 'la puerta', 1, [[WALL_X, GATE_Y]]);
+    add('wall', 'el tramo centro-sur de la muralla', 0, [[WALL_X, 5], [WALL_X, 6]]);
+    add('wall', 'el tramo sur de la muralla', 0, [[WALL_X, 7], [WALL_X, 8]]);
+    if (b.castle) { add('tower', 'la torre norte', 1, [[WALL_X + 1, 0]]); add('tower', 'la torre sur', 1, [[WALL_X + 1, H - 1]]); }
+    return S;
   }
 
   /* ---------- Bucle principal ---------- */
@@ -192,7 +224,7 @@ const Combat = (() => {
   });
   function snapFull() {
     return JSON.parse(JSON.stringify({
-      round: cb.round, day: cb.day, bgSeed: cb.bgSeed, rs: cb.rng.s, terrain: cb.terrain, fort: cb.fort, towers: cb.towers,
+      round: cb.round, day: cb.day, bgSeed: cb.bgSeed, rs: cb.rng.s, terrain: cb.terrain, fort: cb.fort, towers: cb.towers, siege: cb.siege,
       monster: cb.monster, owners: cb.owners, human: cb.human, auto: cb.auto, cast: cb.cast, hstat: cb.hstat, heroes: cb.heroes,
       castle: cb.castle && { id: cb.castle.id, name: cb.castle.name, fac: cb.castle.fac, owner: cb.castle.owner },
       armies: cb.armies, obst: [...cb.obst], log: cb.log.slice(-6), stacks: cb.stacks.map(stackData),
@@ -203,7 +235,7 @@ const Combat = (() => {
     cb = {
       round: sn.round, stacks: sn.stacks.map(s => Object.assign(s, { d: D.CR[s.cid], anim: null })), obst: new Set(sn.obst),
       log: sn.log, over: false, winner: -1, retreat: -1, heroes: sn.heroes, owners: sn.owners, armies: sn.armies,
-      castle: sn.castle, fort: sn.fort, towers: sn.towers, terrain: sn.terrain, cast: sn.cast, auto: sn.auto, hstat: sn.hstat,
+      castle: sn.castle, fort: sn.fort, towers: sn.towers, siege: sn.siege || null, terrain: sn.terrain, cast: sn.cast, auto: sn.auto, hstat: sn.hstat,
       human: sn.human, pending: [], waitList: [], active: null, visible: false, monster: sn.monster,
       day: sn.day, bgSeed: sn.bgSeed, rng: makeRng(sn.rs), net: null, local: -1, peer: -1,
     };
@@ -211,7 +243,8 @@ const Combat = (() => {
   /* Todo lo que cambia durante el combate: con cada orden va su huella, para detectar si los dos navegadores difieren */
   const syncKey = () => JSON.stringify([cb.round, cb.cast, cb.auto, cb.rng.s, cb.active ? cb.active.uid : 0, cb.heroes.map(h => h ? h.mana : 0),
     cb.pending.map(s => s.uid), cb.waitList.map(s => s.uid),
-    cb.stacks.map(s => [s.uid, s.n, s.hpTop, s.x, s.y, s.alive ? 1 : 0, s.shots, s.retals, s.defending ? 1 : 0, s.effects])]);
+    cb.stacks.map(s => [s.uid, s.n, s.hpTop, s.x, s.y, s.alive ? 1 : 0, s.shots, s.retals, s.defending ? 1 : 0, s.effects]),
+    cb.siege ? cb.siege.pieces.map(p => p.hp) : 0]);
   const hashKey = k => { let h = 7; for (let i = 0; i < k.length; i++) h = (Math.imul(h, 31) + k.charCodeAt(i)) | 0; return h; };
   const encAct = a => Object.assign({}, a, a.target && a.target.uid ? { target: { uid: a.target.uid } } : {});
   const decAct = a => {
@@ -316,24 +349,27 @@ const Combat = (() => {
   /* Tras el combate, el héroe ganador sube de nivel: elige la mejora su dueño, en su navegador */
   async function levelPicks(res) {
     const w = res.winner, h = w >= 0 ? cb.heroes[w] : null;
-    const xp = h ? Math.round(res.xp[w] || 0) : 0, picks = [];
+    const xp = h ? Math.round((res.xp[w] || 0) * (1 + Game.skillVal(h, 'aprendizaje') / 100)) : 0, picks = [];
     if (!h || xp <= 0) return { xp, picks };
     const wt = D.LEVEL_WEIGHTS[h.cls], keys = ['att', 'def', 'int', 'pow'];
     const roll = () => keys[U.weighted(keys.map(k => wt[k]), cb.rng)];
+    const disp = Object.assign({}, h, { skills: (h.skills || []).map(s => Object.assign({}, s)) });
     let lvl = h.level;
     while (h.xp + xp >= D.xpForLevel(lvl + 1)) {
       lvl++;
+      disp.level = lvl;
       // las opciones salen de los dados del combate: son las mismas en los dos navegadores
       const a = roll();
       let b = a;
       while (b === a) b = roll();
-      const opts = [a, b], disp = Object.assign({}, h, { level: lvl });
-      for (const st of picks) disp[st]++;
+      const opts = [a, b], sk = Game.skillOptions(disp, cb.rng);
       const r = await netDecision(w, cb.human[w],
-        () => ({ p: UI.levelUp(disp, opts).then(st => ({ type: 'lvl', st })), cancel: () => UI.closeModals() }),
-        () => ({ type: 'lvl', st: opts[0] }),
+        () => ({ p: UI.levelUp(Object.assign({}, disp), opts, sk).then(pk => Object.assign({ type: 'lvl' }, pk)), cancel: () => UI.closeModals() }),
+        () => ({ type: 'lvl', st: opts[0], sk: AI.pickSkill(disp, sk) }),
         `${U.esc(ownerName(w))} elige la mejora de nivel de ${U.esc(h.name)}`);
-      picks.push(opts.includes(r.st) ? r.st : opts[0]);
+      const pk = { st: opts.includes(r.st) ? r.st : opts[0], sk: sk.includes(r.sk) ? r.sk : sk[0] || null };
+      picks.push(pk);
+      Game.applyLevel(disp, pk);
     }
     return { xp, picks };
   }
@@ -358,6 +394,8 @@ const Combat = (() => {
     while (!cb.over && cb.round < 60) {
       cb.round++;
       log(`— Ronda ${cb.round} —`);
+      await catapultFire();
+      if (checkEnd()) break;
       await towersFire();
       if (checkEnd()) break;
       cb.pending = alive().sort(byInit);
@@ -436,6 +474,7 @@ const Combat = (() => {
       const [x, y] = q.shift();
       const cur = map.get(x + ',' + y);
       if (cur.d >= spd) continue;
+      if (cur.d > 0 && isMoat(x, y)) continue;   // el foso detiene la marcha
       for (const [nx, ny] of nbrs(x, y)) {
         const k = nx + ',' + ny;
         if (map.has(k) || blocked(nx, ny, s)) continue;
@@ -470,8 +509,12 @@ const Combat = (() => {
     if (a.d.pierce) Dd *= 0.5;
     let m = A >= Dd ? Math.min(4, 1 + 0.05 * (A - Dd)) : Math.max(0.3, 1 - 0.025 * (Dd - A));
     if (o.ranged && hdist(a.x, a.y, t.x, t.y) > RANGE) m *= 0.5;
+    if (o.ranged && behindWall(a, t)) m *= 0.5;
     if (o.melee && a.d.shots && !a.d.noPenalty) m *= 0.5;
     if (o.charge && a.d.charge) m *= 1 + 0.05 * o.charge;
+    const ha = cb.hstat[a.side] || {}, ht = cb.hstat[t.side] || {};
+    m *= 1 + ((o.ranged ? ha.ranged : ha.melee) || 0) / 100;
+    m *= 1 - (ht.armor || 0) / 100;
     return { min: Math.max(1, Math.floor(a.n * a.d.min * m)), max: Math.max(1, Math.floor(a.n * a.d.max * m)), m };
   }
   function rollDmg(a, t, o) {
@@ -549,22 +592,100 @@ const Combat = (() => {
       s.shots--;
     }
   }
+  /* Torres que disparan: la central (Ciudadela, no se puede derribar) y las laterales en pie (Castillo) */
+  function towerList() {
+    if (!cb.siege) return new Array(cb.towers || 0).fill(null);
+    const out = cb.siege.keep ? [null] : [];
+    for (const p of cb.siege.pieces) if (p.kind === 'tower' && p.hp > 0) out.push(p);
+    return out;
+  }
   async function towersFire() {
-    for (let i = 0; i < cb.towers; i++) {
+    for (const tw of towerList()) {
       const ts = alive(0);
       if (!ts.length) return;
       const t = U.pick(ts, cb.rng);
-      const dmg = U.ri(15, 25, cb.rng) + Math.floor(cb.day / 7) * 3;
+      let dmg = U.ri(15, 25, cb.rng) + Math.floor(cb.day / 7) * 3;
+      dmg = Math.max(1, Math.round(dmg * (1 - (cb.hstat[0].armor || 0) / 100)));
       const nm = name(t);
       const killed = applyDmg(t, dmg);
-      log(`Una torre de flechas dispara a ${nm}: ${dmg} de daño${killed ? `, mueren ${killed}` : ''}.`);
+      log(`${tw ? cap(tw.name) : cb.siege ? 'La torre central' : 'Una torre de flechas'} dispara a ${nm}: ${dmg} de daño${killed ? `, mueren ${killed}` : ''}.`);
       if (cb.visible) {
-        cb.fx.push({ kind: 'shot', x0: BW - 20, y0: TOPA - 30, x1: hcx(t.x, t.y), y1: hcy(t.y) - 8, t0: performance.now(), ms: 260 * speedMul() });
+        const x0 = tw ? hcx(tw.cells[0][0], tw.cells[0][1]) : BW - 20, y0 = tw ? hcy(tw.cells[0][1]) - 34 : TOPA - 30;
+        cb.fx.push({ kind: 'shot', x0, y0, x1: hcx(t.x, t.y), y1: hcy(t.y) - 8, t0: performance.now(), ms: 260 * speedMul() });
         await wait(260);
         fxText(t, `-${dmg}`, '#ff7b6b'); fxFlash(t);
         await wait(250);
       }
     }
+  }
+
+  /* ---------- Catapulta del atacante ----------
+     Dispara al empezar cada ronda contra la muralla, la puerta o las torres laterales. Sin Balística apunta al azar
+     y acierta la mitad de las veces; con ella el blanco lo elige su dueño (avanzado: dos disparos; experto: no falla). */
+  const hasCatapult = () => !!(cb.siege && cb.heroes[0]);
+  const catTargets = () => (cb.siege ? cb.siege.pieces.filter(p => p.hp > 0) : []);
+  const pieceCenter = p => {
+    let x = 0, y = 0;
+    for (const [cx, cy] of p.cells) { x += hcx(cx, cy); y += hcy(cy); }
+    return [x / p.cells.length, y / p.cells.length - 10];
+  };
+  /* Blanco que elige la IA: primero abrir brecha (rematar lo dañado); con la brecha abierta, las torres */
+  function aiCatTarget() {
+    const ps = catTargets();
+    const breach = cb.siege.pieces.some(p => p.kind !== 'tower' && p.hp <= 0);
+    const sc = p => p.kind === 'tower' ? (breach ? 8 : 1) : breach ? 0 : (p.hp === 1 ? 6 : 3) + (p.kind === 'gate' ? 1 : 0);
+    let best = ps[0];
+    for (const p of ps) if (sc(p) > sc(best)) best = p;
+    return best ? best.id : 0;
+  }
+  function catDecide() {
+    const manual = cb.human[0] && !cb.auto[0];
+    if (cb.net) {
+      return netDecision(0, manual,
+        () => ({ p: catInput().then(a => ({ type: 'cat', id: a.id })), cancel: () => submit({ type: '_server' }) }),
+        () => ({ type: 'cat', id: aiCatTarget() }),
+        `${Art.uiImg('sk_catapulta', 2)} Catapulta: ${manual ? `esperando a que ${U.esc(ownerName(0))} elija el blanco` : 'apunta la IA'}`,
+        hashKey(syncKey())).then(a => a.id);
+    }
+    if (manual && cb.visible) return catInput().then(a => a.id);
+    return Promise.resolve(aiCatTarget());
+  }
+  async function catapultFire() {
+    if (!hasCatapult()) return;
+    const lv = cb.hstat[0].ballis || 0;
+    for (let shot = 0; shot < (lv >= 2 ? 2 : 1); shot++) {
+      const ps = catTargets();
+      if (!ps.length || cb.over) return;
+      let p;
+      if (lv >= 1) {
+        const id = await catDecide();
+        p = ps.find(q => q.id === id) || ps.find(q => q.id === aiCatTarget()) || ps[0];
+      } else p = U.pick(ps, cb.rng);
+      const hit = lv >= 3 || cb.rng() < (lv ? 0.75 : 0.5);
+      const [px, py] = pieceCenter(p);
+      if (cb.visible) {
+        cb.fx.push({ kind: 'rock', x0: 30, y0: TOPA - 16, x1: px, y1: py, t0: performance.now(), ms: 560 * speedMul() });
+        await wait(560);
+      }
+      if (hit) {
+        p.hp--;
+        log(`La catapulta alcanza ${p.name}: ${p.hp > 0 ? `queda dañad${p.fem ? 'a' : 'o'}` : p.kind === 'gate' ? 'se viene abajo' : 'se derrumba'}.`);
+      } else log(`La catapulta falla el disparo contra ${p.name}.`);
+      if (cb.visible) {
+        cb.fx.push({ kind: 'dust', x: px, y: py, big: hit && p.hp <= 0, t0: performance.now(), ms: 650 });
+        cb.fx.push({ kind: 'text', x: px, y: py - 18, text: hit ? (p.hp > 0 ? '¡Impacto!' : '¡Derribada!') : 'Fallo', color: hit ? '#ffb070' : '#c8c8c8', t0: performance.now(), ms: 1100 });
+        if (view) renderSides();
+        await wait(450);
+      }
+    }
+  }
+  /* El jugador elige el blanco haciendo clic sobre la muralla, la puerta o una torre */
+  function catInput() {
+    return new Promise(resolve => {
+      view.turn = { s: null, mode: 'cat', canWait: false, resolve, reach: new Map(), spell: null, armed: null };
+      if (view.hover) view.intent = intent(view.hover.cx, view.hover.cy, view.hover.mx, view.hover.my);
+      updateButtons(); updateHint(); renderQueue();
+    });
   }
 
   /* ---------- Hechizos ---------- */
@@ -581,11 +702,21 @@ const Combat = (() => {
     if (S.kind === 'raise') return t.side === side && (t.alive ? totalHp(t) < t.n0 * t.maxHp : !at(t.x, t.y));
     return t.alive && t.side === side;
   }
+  /* Efecto de un hechizo con la Hechicería del héroe; daño que recibe una tropa (criaturas y Resistencia de su héroe) */
+  function spellAmt(side, sp) {
+    const S = D.SPELLS[sp], v = D.spellAmount(sp, cb.hstat[side].pow);
+    return S.kind === 'buff' ? v : Math.round(v * (1 + (cb.hstat[side].sorc || 0) / 100));
+  }
+  function spellHit(side, t, amt) {
+    let d = t.d.resist ? amt / 2 : amt;
+    if (t.side !== side) d *= 1 - (cb.hstat[t.side].resist || 0) / 100;
+    return Math.max(1, Math.round(d));
+  }
   async function castSpell(side, sp, tgt) {
     const h = cb.heroes[side], S = D.SPELLS[sp], pow = cb.hstat[side].pow;
     h.mana -= S.cost;
     cb.cast[side] = cb.round;
-    const amt = D.spellAmount(sp, pow);
+    const amt = spellAmt(side, sp);
     log(`${h.name} lanza ${S.name}.`);
     if (view && cb.visible) renderSides();
     if (cb.visible) {
@@ -594,7 +725,7 @@ const Combat = (() => {
     }
     switch (S.kind) {
       case 'dmg': {
-        const d = tgt.d.resist ? Math.round(amt / 2) : amt;
+        const d = spellHit(side, tgt, amt);
         const nm = name(tgt);
         const k = applyDmg(tgt, d);
         log(`${nm} recibe ${d} de daño${k ? `, mueren ${k}` : ''}.`);
@@ -605,7 +736,7 @@ const Combat = (() => {
       case 'area': {
         for (const s of alive()) {
           if (hdist(s.x, s.y, tgt.x, tgt.y) > 1) continue;
-          const d = s.d.resist ? Math.round(amt / 2) : amt;
+          const d = spellHit(side, s, amt);
           const nm = name(s);
           const k = applyDmg(s, d);
           log(`${nm} recibe ${d} de daño${k ? `, mueren ${k}` : ''}.`);
@@ -648,13 +779,13 @@ const Combat = (() => {
     for (const sp of h.spells) {
       const S = D.SPELLS[sp];
       if (S.adventure || S.cost > h.mana) continue;
-      const amt = D.spellAmount(sp, pow);
+      const amt = spellAmt(side, sp);
       switch (S.kind) {
-        case 'dmg': for (const t of foes) consider(sp, t, kv(t, t.d.resist ? amt / 2 : amt)); break;
+        case 'dmg': for (const t of foes) consider(sp, t, kv(t, spellHit(side, t, amt))); break;
         case 'area':
           for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
             let v = 0;
-            for (const s of alive()) if (hdist(s.x, s.y, x, y) <= 1) v += (s.side === side ? -1.3 : 1) * kv(s, s.d.resist ? amt / 2 : amt);
+            for (const s of alive()) if (hdist(s.x, s.y, x, y) <= 1) v += (s.side === side ? -1.3 : 1) * kv(s, spellHit(side, s, amt));
             consider(sp, { x, y }, v);
           }
           break;
@@ -732,11 +863,13 @@ const Combat = (() => {
       }
     }
     if (best) return { type: 'attack', target: best.t, from: best.from };
+    // asedio: los defensores esperan tras la muralla a que el enemigo llegue
+    if (cb.siege && s.side === 1 && !s.d.fly) return { type: 'defend' };
     const df = s.d.fly ? null : distField(s, foes);
     let bc = null;
     for (const e of rm.values()) {
       let d;
-      if (df) d = df.has(e.x + ',' + e.y) ? df.get(e.x + ',' + e.y) : 100 + Math.min(...foes.map(f => hdist(f.x, f.y, e.x, e.y)));
+      if (df) d = df.has(e.x + ',' + e.y) ? df.get(e.x + ',' + e.y) : 100 + Math.min(...foes.map(f => hdist(f.x, f.y, e.x, e.y))) + (isMoat(e.x, e.y) ? 5 : 0);
       else d = Math.min(...foes.map(f => hdist(f.x, f.y, e.x, e.y)));
       const sc = d * 10 + e.d * 0.1;
       if (!bc || sc < bc.sc) bc = { e, sc };
@@ -747,14 +880,19 @@ const Combat = (() => {
 
   /* ---------- Resultado ---------- */
   function finish() {
-    const res = { winner: cb.winner, retreat: cb.retreat, xp: [0, 0], losses: [[], []], heroes: cb.heroes.slice() };
+    const res = { winner: cb.winner, retreat: cb.retreat, xp: [0, 0], losses: [[], []], healed: [[], []], heroes: cb.heroes.slice() };
     for (let side = 0; side < 2; side++) {
       const army = cb.armies[side];
+      // Primeros auxilios: el ganador recupera parte de sus criaturas caídas
+      const heal = cb.winner === side && cb.retreat !== side ? (cb.hstat[side].heal || 0) : 0;
       for (const st of cb.stacks.filter(x => x.side === side)) {
-        const n = st.alive ? st.n : 0;
+        const dead = Math.max(0, st.n0 - (st.alive ? st.n : 0));
+        const back = heal ? Math.floor(dead * heal / 100) : 0;
+        const n = st.n0 - dead + back;
         army[st.slot] = n > 0 ? { cid: st.cid, n } : null;
-        if (st.n0 - n > 0) res.losses[side].push({ cid: st.cid, n: st.n0 - n });
-        res.xp[1 - side] += Math.max(0, st.n0 - n) * st.d.hp;
+        if (dead - back > 0) res.losses[side].push({ cid: st.cid, n: dead - back });
+        if (back > 0) res.healed[side].push({ cid: st.cid, n: back });
+        res.xp[1 - side] += dead * st.d.hp;
       }
       if (cb.retreat === side) for (let i = 0; i < army.length; i++) army[i] = null;
     }
@@ -845,7 +983,7 @@ const Combat = (() => {
       else if (k === 'd') v.btn.defend.click();
       else if (k === 'a') v.btn.auto.click();
       else if (k === 's') v.btn.spell.click();
-      else if (k === 'escape') { v.spellList.classList.add('hidden'); v.turn.mode = 'normal'; v.turn.armed = null; unpin(); updateHint(); }
+      else if (k === 'escape') { v.spellList.classList.add('hidden'); if (v.turn.mode !== 'cat') v.turn.mode = 'normal'; v.turn.armed = null; unpin(); updateHint(); }
     });
     return v;
   }
@@ -869,6 +1007,8 @@ const Combat = (() => {
     }
     const notes = [];
     if (ranged && hdist(a.x, a.y, t.x, t.y) > RANGE) notes.push(`a más de ${RANGE} casillas: daño a la mitad`);
+    if (ranged && behindWall(a, t)) notes.push('tras la muralla: daño a la mitad');
+    if (isMoat(t.x, t.y) && !t.d.fly) notes.push('en el foso: −3 defensa');
     if (!ranged && a.d.shots && !a.d.noPenalty) notes.push('tirador cuerpo a cuerpo: daño a la mitad');
     if (!ranged && a.d.charge && it.moved) notes.push(`carga: +${it.moved * 5}% de daño`);
     if (a.d.double) notes.push('ataca dos veces');
@@ -999,6 +1139,7 @@ const Combat = (() => {
   function intent(cx, cy, mx, my) {
     const T = view.turn;
     if (!T || !inb(cx, cy)) return null;
+    if (T.mode === 'cat') { const p = pieceAt(cx, cy); return p && p.hp > 0 ? { type: 'cat', id: p.id, p } : null; }
     const s = T.s;
     if (T.mode === 'spell') {
       const S = D.SPELLS[T.spell];
@@ -1035,7 +1176,11 @@ const Combat = (() => {
     const it = view.intent, T = view.turn;
     const cr = (st, side) => Art.crImg(st.cid, 2, side === 1 ? 'flip' : '');
     let html = '';
-    if (T && it) {
+    if (T && T.mode === 'cat') {
+      const p = it && it.type === 'cat' ? it.p : null;
+      html = `${Art.uiImg('sk_catapulta', 2)} ` + (p ? `Catapulta: disparar ${toName(p)} (${p.hp > 1 ? 'en pie' : `dañad${p.fem ? 'a' : 'o'}`})`
+        : 'Elige el blanco de la catapulta: un tramo de muralla, la puerta o una torre');
+    } else if (T && it) {
       if (it.type === 'move') html = `${Art.uiImg('ui_move', 2)} Mover ${cr(T.s, T.s.side)} ${U.esc(T.s.d.name)} aquí`;
       else if (it.type === 'shoot' || it.type === 'attack') {
         const I = attackInfo(T.s, it);
@@ -1060,7 +1205,7 @@ const Combat = (() => {
     if (view.hintHtml !== html) { view.hint.innerHTML = html; view.hintHtml = html; }
   }
   function updateButtons() {
-    const T = view.turn;
+    const T = view.turn && view.turn.s ? view.turn : null;
     const b = view.btn;
     b.wait.disabled = !T || !T.canWait;
     b.defend.disabled = !T;
@@ -1077,7 +1222,7 @@ const Combat = (() => {
     const items = h.spells.filter(sp => !D.SPELLS[sp].adventure).map(sp => {
       const S = D.SPELLS[sp];
       const ok = S.cost <= h.mana;
-      return `<button class="spellBtn" data-sp="${sp}" ${ok ? '' : 'disabled'}><span class="em">${Art.spellImg(sp, 3)}</span><span><b>${S.name}</b> <span class="muted">· ${S.cost} maná</span><br><small>${D.spellDesc(sp, pow)}</small></span></button>`;
+      return `<button class="spellBtn" data-sp="${sp}" ${ok ? '' : 'disabled'}><span class="em">${Art.spellImg(sp, 3)}</span><span><b>${S.name}</b> <span class="muted">· ${S.cost} maná</span><br><small>${D.spellDesc(sp, pow, 1 + (cb.hstat[side].sorc || 0) / 100)}</small></span></button>`;
     }).join('');
     el.innerHTML = `<div class="spTitle">Libro de hechizos · Maná ${h.mana}</div>${items || '<i>No conoces hechizos de combate.</i>'}`;
     el.classList.remove('hidden');
@@ -1094,16 +1239,30 @@ const Combat = (() => {
       const label = cb.owners[side] < 0 ? (cb.castle ? 'Guarnición' : 'Criaturas neutrales') : 'Guarnición';
       const pic = cb.castle && side === 1 ? Art.img(Art.castle(cb.castle.fac, cb.owners[side]), 3)
         : (() => { const s = cb.stacks.find(x => x.side === side); return s ? Art.crImg(s.cid, 4) : ''; })();
-      return `<div class="cbHero" style="border-color:${col}"><div class="cbPortrait">${pic}</div><div class="cbName">${label}</div>${cb.castle && side === 1 ? `<div class="muted">${U.esc(cb.castle.name)}${cb.fort ? '<br>Murallas +3 def' : ''}${cb.towers ? `<br>${cb.towers} torre(s) de flechas` : ''}</div>` : ''}</div>`;
+      return `<div class="cbHero" style="border-color:${col}"><div class="cbPortrait">${pic}</div><div class="cbName">${label}</div>${cb.castle && side === 1 ? `<div class="muted">${U.esc(cb.castle.name)}</div>${siegeHtml(1)}` : ''}</div>`;
     }
     const st = cb.hstat[side];
     return `<div class="cbHero" style="border-color:${col}"><div class="cbPortrait">${Art.ptImg(h, 4)}</div>
       <div class="cbName">${U.esc(h.name)}</div><div class="muted">${Game.heroClass(h)} · Nv ${h.level}</div>
       <div class="cbStats"><span>${Art.statImg('att', 2)} ${st.att}</span><span>${Art.statImg('def', 2)} ${st.def}</span><span>${Art.statImg('int', 2)} ${Game.stat(h, 'int')}</span><span>${Art.statImg('pow', 2)} ${st.pow}</span></div>
       <div class="bar mana"><div style="width:${Math.min(100, h.mana / Math.max(1, Game.maxMana(h)) * 100)}%"></div><span>Maná ${h.mana}/${Game.maxMana(h)}</span></div>
-      ${side === 1 && cb.fort ? '<div class="muted">Murallas: +3 defensa</div>' : ''}
-      ${side === 1 && cb.towers ? `<div class="muted">${cb.towers} torre(s) de flechas</div>` : ''}
+      <div class="skRow">${UI.skillIcons(h)}</div>
+      ${siegeHtml(side)}
     </div>`;
+  }
+  /* Estado de las defensas (defensor) o de la catapulta (atacante) */
+  function siegeHtml(side) {
+    const S = cb.siege;
+    if (side === 1 && S) {
+      const up = S.pieces.filter(p => p.kind !== 'tower' && p.hp > 0).length, tw = S.pieces.filter(p => p.kind === 'tower');
+      return `<div class="muted">Muralla: ${up} de 5 en pie${S.moat ? ' · foso' : ''}${S.keep ? '<br>Torre central' : ''}${tw.length ? ` · ${tw.filter(p => p.hp > 0).length} de 2 torres` : ''}</div>`;
+    }
+    if (side === 0 && hasCatapult()) {
+      const lv = cb.hstat[0].ballis || 0;
+      return `<div class="muted">${Art.uiImg('sk_catapulta', 1)} Catapulta${lv ? ` · Balística (${D.SKILL_LV[lv].toLowerCase()})` : ' (apunta al azar)'}</div>`;
+    }
+    if (side === 1 && !S && cb.fort) return `<div class="muted">Murallas: +3 defensa${cb.towers ? `<br>${cb.towers} torre(s) de flechas` : ''}</div>`;
+    return '';
   }
   function renderSides() { view.left.innerHTML = heroCard(0); view.right.innerHTML = heroCard(1); }
   function renderQueue() {
@@ -1169,6 +1328,26 @@ const Combat = (() => {
       d[o] *= f; d[o + 1] *= f; d[o + 2] *= f;
     }
     x.putImageData(img, 0, 0);
+    if (cb.siege && cb.siege.moat) {
+      for (let y = 0; y < H; y++) {
+        const ox = hx0(MOAT_X, y), oy = hy0(y);
+        if (y === GATE_Y) {
+          // puente levadizo ante la puerta
+          x.drawImage(hexShape('#7a5030'), ox, oy);
+          x.fillStyle = '#5b3a22';
+          for (let k = 6; k < HXH - 4; k += 5) x.fillRect(ox + 4, oy + k, HXW - 8, 1);
+          continue;
+        }
+        x.drawImage(hexShape('#2b5c8f'), ox, oy);
+        x.drawImage(hexShape('#1f466e', true), ox, oy);
+        x.fillStyle = '#7fb6e6';
+        x.fillRect(ox + 8, oy + 12, 6, 1); x.fillRect(ox + 17, oy + 20, 7, 1); x.fillRect(ox + 10, oy + 27, 5, 1);
+      }
+    }
+    if (cb.siege && cb.heroes[0]) {
+      const cs = Art.hi(Art.spr('sk_catapulta'));
+      x.drawImage(cs, 14, TOPA - cs.height + 8);
+    }
     if (cb.castle) {
       const cs = Art.hi(Art.castle(cb.castle.fac, cb.owners[1]));
       x.drawImage(cs, AW - cs.width - 8, TOPA - cs.height + 16);
@@ -1343,10 +1522,15 @@ const Combat = (() => {
       targetUid = pv.target.uid; targetCol = '#ff5a4a';
     }
     if (cb.active) hexDraw(ctx, cb.active.x, cb.active.y, '#ffe27a', true);
+    const catMode = !!(T2 && T2.mode === 'cat'), hot = it && it.type === 'cat' ? it.p : null;
+    if (catMode) for (const p of catTargets()) for (const [px, py] of p.cells) {
+      if (p === hot) { hexDraw(ctx, px, py, '#ff321e5a'); hexDraw(ctx, px, py, '#ff5a4a', true); } else hexDraw(ctx, px, py, '#ffe27a', true);
+    }
     if (view.qHover != null) { const q = cb.stacks.find(x => x.uid === view.qHover && x.alive); if (q) hexDraw(ctx, q.x, q.y, '#ffffff', true); }
     const now = performance.now();
     const items = [];
     for (const key of cb.obst) { const [ox, oy] = key.split(',').map(Number); items.push({ y: hcy(oy), kind: 'o', key, x: ox, cy: oy }); }
+    if (cb.siege) for (const p of cb.siege.pieces) for (const [px, py] of p.cells) items.push({ y: hcy(py) - 0.05, kind: 'w', p, x: px, cy: py });
     for (const s of cb.stacks) if (!s.alive && !at(s.x, s.y)) items.push({ y: hcy(s.y) - 0.1, kind: 'g', s });
     for (const s of alive()) {
       let px = hcx(s.x, s.y), py = hcy(s.y);
@@ -1364,6 +1548,15 @@ const Combat = (() => {
         const X = sc(hcx(itm.x, itm.cy)), Y = sc(hcy(itm.cy) + 12);
         Art.draw(ctx, shadowHi, X, Y - 4 * S, S, { center: true });
         Art.draw(ctx, Art.hi(obstSprite(itm.key)), X, Y, S);
+        continue;
+      }
+      if (itm.kind === 'w') {
+        const p = itm.p;
+        const nm = p.hp <= 0 ? 'sg_ruin' : (p.kind === 'gate' ? 'sg_gate' : p.kind === 'tower' ? 'sg_tower' : 'sg_wall') + (p.hp > 1 ? '' : '2');
+        let spr = Art.hi(Art.spr(nm));
+        if (p === hot) spr = Art.tint(Art.glow(spr, '#ff5a4a'), '#ff2a1a', 0.3);
+        else if (catMode && p.hp > 0) spr = Art.glow(spr, '#ffe27a');
+        Art.draw(ctx, spr, sc(hcx(itm.x, itm.cy)), sc(hcy(itm.cy) + 14), S);
         continue;
       }
       if (itm.kind === 'g') {
@@ -1451,6 +1644,21 @@ const Combat = (() => {
           ctx.fillStyle = i === 0 ? '#fff4c0' : i === 1 ? '#e8b850' : i === 2 ? '#b07a30' : '#6a4a20';
           ctx.fillRect(x - S, y - S, 2 * S, 2 * S);
         }
+      } else if (f.kind === 'rock') {
+        // piedra de la catapulta: parábola alta
+        const x = sc(f.x0 + (f.x1 - f.x0) * t), y = sc(f.y0 + (f.y1 - f.y0) * t - Math.sin(t * Math.PI) * 46);
+        ctx.fillStyle = '#1b1426'; ctx.fillRect(x - 3 * S, y - 3 * S, 6 * S, 6 * S);
+        ctx.fillStyle = '#8b93a1'; ctx.fillRect(x - 2 * S, y - 2 * S, 4 * S, 4 * S);
+        ctx.fillStyle = '#c6ccd6'; ctx.fillRect(x - 2 * S, y - 2 * S, 2 * S, S);
+      } else if (f.kind === 'dust') {
+        ctx.globalAlpha = 1 - t;
+        const n = f.big ? 22 : 12, rad = (f.big ? 26 : 16) * (0.3 + t);
+        for (let i = 0; i < n; i++) {
+          const a = i / n * Math.PI * 2 + i * 0.7, rr = rad * (0.5 + 0.5 * ((i * 5) % 7) / 7);
+          ctx.fillStyle = i % 3 ? '#9a8f80' : '#d6cfc2';
+          ctx.fillRect(sc(f.x + Math.cos(a) * rr), sc(f.y + Math.sin(a) * rr * 0.6 - t * 8), 2 * S, 2 * S);
+        }
+        ctx.globalAlpha = 1;
       } else if (f.kind === 'burst') {
         const cx = f.x * S, cy = f.y * S;
         const rad = (f.area ? 1.5 : 0.6) * HXW * S * (0.3 + t * 0.9);

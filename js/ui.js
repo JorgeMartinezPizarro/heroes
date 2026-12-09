@@ -128,6 +128,7 @@ const UI = {
         <div class="hcName"><div class="hName">${U.esc(h.name)}</div><div class="muted">${Game.heroClass(h)} · Nivel ${h.level}</div>${h.garrison ? `<div class="small" style="color:var(--gold2)">${Art.statImg('def', 1)} En la guarnición de ${U.esc(Game.obj(h.garrison).name)}</div>` : ''}</div>
         <button class="mini" data-act="hero" data-tip="Ficha del héroe">${Art.uiImg('art_pergamino', 2)}</button></div>
       <div class="stats4">${stats}</div>
+      <div class="skRow">${this.skillIcons(h)}</div>
       <div class="bar mana"><div style="width:${mm ? Math.min(100, h.mana / mm * 100) : 0}%"></div><span>Maná ${h.mana}/${mm}</span></div>
       <div class="bar move"><div style="width:${Math.min(100, h.move / max * 100)}%"></div><span>Movimiento ${h.move}/${max}</span></div>
       <div class="miniArmy">${h.army.map(s => s ? `<div class="mslot" data-tip="${U.esc(D.creatureTip(s.cid))}">${Art.crImg(s.cid, 2)}<span class="n">${s.n}</span></div>` : '<div class="mslot empty"></div>').join('')}</div>
@@ -779,7 +780,7 @@ const UI = {
         let tavern = '';
         if (c.built.tavern && own) {
           const why = Game.canHire(c, p);
-          tavern = `<h3>${Art.bldImg('tavern', 2)} Taberna</h3>` + p.tavern.map((t, k) => t ? `<div class="tHero"><span class="portrait sm">${Art.ptImg(t, 2)}</span><div class="tInfo"><b>${U.esc(t.name)}</b> <small class="muted">Nv ${t.level}</small><br><small>${Game.heroClass(t)} · ${D.FACTIONS[t.fac].name}</small><br><small>${Art.statImg('att', 1)}${t.att} ${Art.statImg('def', 1)}${t.def} ${Art.statImg('int', 1)}${t.int} ${Art.statImg('pow', 1)}${t.pow}</small></div><button class="mini" data-act="hire" data-k="${k}" ${why ? `disabled data-tip="${U.esc(why)}"` : ''}>Contratar<br>${D.HERO_COST}${Art.resIcon('gold')}</button></div>` : '').join('');
+          tavern = `<h3>${Art.bldImg('tavern', 2)} Taberna</h3>` + p.tavern.map((t, k) => t ? `<div class="tHero"><span class="portrait sm">${Art.ptImg(t, 2)}</span><div class="tInfo"><b>${U.esc(t.name)}</b> <small class="muted">Nv ${t.level}</small><br><small>${Game.heroClass(t)} · ${D.FACTIONS[t.fac].name}</small><br><small>${Art.statImg('att', 1)}${t.att} ${Art.statImg('def', 1)}${t.def} ${Art.statImg('int', 1)}${t.int} ${Art.statImg('pow', 1)}${t.pow}</small> ${this.skillIcons(t)}</div><button class="mini" data-act="hire" data-k="${k}" ${why ? `disabled data-tip="${U.esc(why)}"` : ''}>Contratar<br>${D.HERO_COST}${Art.resIcon('gold')}</button></div>` : '').join('');
         }
         let market = '';
         if (c.built.market && own) {
@@ -920,7 +921,7 @@ const UI = {
           if (k === 'att') eff = `+${v} ataque a tus criaturas`;
           if (k === 'def') eff = `+${v} defensa a tus criaturas`;
           if (k === 'int') eff = `${v * 10} de maná máximo, +${Game.manaRegen(h)}/día`;
-          if (k === 'pow') eff = `Daño de Flecha mágica: ${D.spellAmount('flecha', v)} · duración ${D.spellDuration(v)} rondas`;
+          if (k === 'pow') eff = `Daño de Flecha mágica: ${Math.round(D.spellAmount('flecha', v) * (1 + Game.skillVal(h, 'hechiceria') / 100))} · duración ${D.spellDuration(v)} rondas`;
           return `<div class="statBox" data-tip="${U.esc(D.STAT_DESC[k])}"><div class="sIcon">${Art.statImg(k, 3)}</div><div class="sName">${D.STAT_NAME[k]}</div><div class="sVal">${v}${b[k] ? ` <small>(${h[k]}+${b[k]})</small>` : ''}</div><div class="sEff">${eff}</div></div>`;
         };
         const extra = [];
@@ -938,11 +939,12 @@ const UI = {
             ${h.owner === Game.viewer ? this.navHtml(Game.heroesOf(Game.viewer), h, 'Héroe') : ''}
             <button class="close" data-act="close">${Art.uiImg('ui_close', 2)}</button></div>
           <div class="stats4big">${['att', 'def', 'int', 'pow'].map(statBox).join('')}</div>
+          <h3>Habilidades</h3>${this.skillsHtml(h)}
           <div class="hInfo">${Art.uiImg('art_orbe', 1)} Maná ${h.mana}/${Game.maxMana(h)} · ${Art.uiImg('art_botas', 1)} Movimiento ${h.move}/${Game.maxMove(h)}${extra.length ? ' · ' + extra.join(' · ') : ''}</div>
           ${this.armyRowsHtml(rows, state)}
           <div class="btnRow left"><button class="mini" data-act="dismissStack" ${state.sel && Game.armyCount(h.army) > 1 ? '' : 'disabled'}>Licenciar tropa seleccionada</button></div>
           <h3>Artefactos</h3><div class="arts">${h.arts.map(a => `<span class="artChip" data-tip="${U.esc(D.artTip(a))}">${Art.artImg(a, 1)} ${D.ARTIFACTS[a].name}</span>`).join('') || '<span class="muted">Ninguno. Búscalos por el mapa.</span>'}</div>
-          <h3>Hechizos</h3><div class="arts">${h.spells.map(sp => `<span class="spellChip" data-tip="<b>${D.SPELLS[sp].name}</b> (nivel ${D.SPELLS[sp].lvl}, ${D.SPELLS[sp].cost} maná)<br>${U.esc(D.spellDesc(sp, pow))}">${Art.spellImg(sp, 1)} ${D.SPELLS[sp].name}</span>`).join('') || '<span class="muted">Ninguno. Visita un gremio de magos o un santuario.</span>'}</div>
+          <h3>Hechizos</h3><div class="arts">${h.spells.map(sp => `<span class="spellChip" data-tip="<b>${D.SPELLS[sp].name}</b> (nivel ${D.SPELLS[sp].lvl}, ${D.SPELLS[sp].cost} maná)<br>${U.esc(D.spellDesc(sp, pow, 1 + Game.skillVal(h, 'hechiceria') / 100))}">${Art.spellImg(sp, 1)} ${D.SPELLS[sp].name}</span>`).join('') || '<span class="muted">Ninguno. Visita un gremio de magos o un santuario.</span>'}</div>
           <div class="btnRow"><button data-act="fire" class="danger">Despedir héroe</button><button class="primary" data-act="close">Cerrar</button></div>`;
         this.bindArmy(m.box, rows, state, render);
       };
@@ -959,7 +961,7 @@ const UI = {
           if (r === 0) {
             Game.killHero(h, false);
             m.close();
-            Game.checkElimination();
+            await Game.checkElimination();
           }
         }
       });
@@ -989,13 +991,50 @@ const UI = {
       render();
     });
   },
-  levelUp(h, opts) {
+  /* Subida de nivel: un atributo (de dos) y una habilidad (de dos: nueva si queda hueco o un nivel más de una conocida).
+     Devuelve { st, sk } */
+  levelUp(h, opts, sk) {
+    sk = sk || [];
     return new Promise(resolve => {
-      const m = this.modal(`<h2>${Art.uiImg('ui_star', 2)} ¡${U.esc(h.name)} sube al nivel ${h.level}!</h2><div class="msgBody">Elige qué atributo mejorar:</div>
-        <div class="lvlOpts">${opts.map(k => `<button class="lvlBtn" data-k="${k}"><span class="sIcon">${Art.statImg(k, 4)}</span><b>+1 ${D.STAT_NAME[k]}</b><small>${D.STAT_DESC[k]}</small><small class="muted">Ahora: ${h[k]}</small></button>`).join('')}</div>`,
+      const pick = { st: null, sk: null };
+      const skBtn = k => {
+        const S = D.SKILLS[k], lv = Game.skill(h, k) + 1;
+        return `<button class="lvlBtn" data-s="${k}"><span class="sIcon">${Art.uiImg(S.icon, 4)}</span><b>${S.name}</b>
+          <small class="lvTag">${lv > 1 ? `Sube a ${D.SKILL_LV[lv]}` : 'Nueva · Básico'}</small><small>${S.desc(D.skillVal(k, lv))}</small></button>`;
+      };
+      const m = this.modal(`<h2>${Art.uiImg('ui_star', 2)} ¡${U.esc(h.name)} sube al nivel ${h.level}!</h2>
+        <div class="msgBody">Elige un atributo${sk.length ? ' y una habilidad' : ''}:</div>
+        <div class="lvlOpts">${opts.map(k => `<button class="lvlBtn" data-k="${k}"><span class="sIcon">${Art.statImg(k, 4)}</span><b>+1 ${D.STAT_NAME[k]}</b><small>${D.STAT_DESC[k]}</small><small class="muted">Ahora: ${h[k]}</small></button>`).join('')}</div>
+        <h3 class="lvlH">Habilidad <small class="muted">· tiene ${(h.skills || []).length} de ${D.SKILL_MAX}</small></h3>
+        ${sk.length ? `<div class="lvlOpts">${sk.map(skBtn).join('')}</div>` : '<div class="muted center">Ya domina todas sus habilidades.</div>'}
+        ${this.skillsHtml(h, 'lvlSk')}
+        <div class="btnRow"><button class="primary" data-a="ok" disabled>Aceptar</button></div>`,
         { cls: 'small', closable: false, onClose: v => resolve(v) });
-      m.box.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => m.close(b.dataset.k); });
+      const ok = m.box.querySelector('[data-a=ok]');
+      const sync = () => {
+        m.box.querySelectorAll('[data-k]').forEach(b => b.classList.toggle('on', b.dataset.k === pick.st));
+        m.box.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === pick.sk));
+        ok.disabled = !pick.st || (sk.length > 0 && !pick.sk);
+      };
+      m.box.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { pick.st = b.dataset.k; sync(); }; });
+      m.box.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => { pick.sk = b.dataset.s; sync(); }; });
+      ok.onclick = () => { if (!ok.disabled) m.close({ st: pick.st, sk: pick.sk }); };
     });
+  },
+  /* Las cuatro casillas de habilidad de un héroe (las vacías, como hueco libre) */
+  skillsHtml(h, cls) {
+    const sk = h.skills || [], out = [];
+    for (let i = 0; i < D.SKILL_MAX; i++) {
+      const s = sk[i];
+      if (!s) { out.push(`<div class="skSlot empty" data-tip="Hueco libre: al subir de nivel puede aprender una habilidad nueva"><span class="muted">—</span></div>`); continue; }
+      const S = D.SKILLS[s.k];
+      out.push(`<div class="skSlot" data-tip="${U.esc(D.skillTip(s.k, s.lv))}">${Art.uiImg(S.icon, 2)}<span class="skName">${S.name}</span><span class="skLv">${'◆'.repeat(s.lv)}${'◇'.repeat(3 - s.lv)}</span></div>`);
+    }
+    return `<div class="skills ${cls || ''}">${out.join('')}</div>`;
+  },
+  /* Iconos pequeños de las habilidades (tarjeta del héroe, taberna) */
+  skillIcons(h) {
+    return (h.skills || []).map(s => `<span class="skIcon" data-tip="${U.esc(D.skillTip(s.k, s.lv))}">${Art.uiImg(D.SKILLS[s.k].icon, 1)}<i>${s.lv}</i></span>`).join('');
   },
   dwelling(h, o) {
     return new Promise(resolve => {
@@ -1048,15 +1087,17 @@ const UI = {
     const side = (i, x) => {
       const h = x.hero;
       const title = h ? `${Art.ptImg(h, 2)} ${U.esc(h.name)} <small class="muted">Nv ${h.level}</small>` : (x.castle && i === 1 ? `${Art.img(Art.castle(x.castle.fac, x.castle.owner), 1)} ${U.esc(x.castle.name)}` : 'Criaturas neutrales');
-      const str = h ? Game.heroStr(h) : Game.armyValue(x.army) * (i === 1 && cb.fort ? 1.3 : 1);
+      const str = (h ? Game.heroStr(h) : Game.armyValue(x.army)) * (i === 1 ? Game.wallFactor(cb.castle) : 1);
       return { html: `<div class="pcSide" style="border-color:${Game.ownerColor(cb.owners[i])}"><div class="pcTitle">${title}</div><div class="muted">${Game.ownerName(cb.owners[i])}</div><div class="aLine">${this.armyLine(x.army)}</div></div>`, str };
     };
     const a = side(0, o.att), d = side(1, o.def);
     const hs = cb.local >= 0 ? cb.local : cb.human[0] ? 0 : 1;
     const [t, col] = Game.threat(hs === 0 ? a.str : d.str, hs === 0 ? d.str : a.str);
     // en línea, con el defensor conectado, el combate se juega en directo
+    const sg = cb.siege ? `<div class="center small">${Art.uiImg('sk_catapulta', 1)} <b>Asedio</b>: ${['muralla con puerta', cb.siege.moat && 'foso', cb.siege.keep && 'torre central',
+      cb.siege.pieces.some(p => p.kind === 'tower') && 'dos torres laterales'].filter(Boolean).join(', ')}. La catapulta del atacante ${(cb.hstat[0].ballis || 0) ? 'tiene Balística: elige el blanco' : 'apunta al azar (sin Balística)'}.</div>` : '';
     const live = cb.peer >= 0 ? `<div class="center small">${Art.uiImg('ui_people', 1)} <b>${U.esc(G.players[cb.peer].name)}</b> defenderá en directo desde su navegador, orden a orden. Si alguien se desconecta, el combate le espera.</div>` : '';
-    return this.msg(`${Art.uiImg('stat_att', 2)} ¡Combate!`, `<div class="pcWrap">${a.html}<div class="vs">VS</div>${d.html}</div><div class="center">Valoración: <b style="color:${col}">${t}</b></div>${live}`,
+    return this.msg(`${Art.uiImg('stat_att', 2)} ¡Combate!`, `<div class="pcWrap">${a.html}<div class="vs">VS</div>${d.html}</div><div class="center">Valoración: <b style="color:${col}">${t}</b></div>${sg}${live}`,
       [`${Art.uiImg('stat_att', 2)} Luchar`, `${Art.uiImg('sp_rayo', 2)} ${cb.peer >= 0 ? 'Mis tropas en automático' : 'Resolución rápida'}`], false).then(r => r === 1 ? 'auto' : 'fight');
   },
   combatResult(res, cb) {
@@ -1067,6 +1108,7 @@ const UI = {
     let txt = `<div class="bigIcon">${won ? Art.uiImg('art_caliz', 5) : Art.uiImg('ui_skull', 5)}</div>`;
     if (res.retreat >= 0) txt += `<div class="center">${res.retreat === hs ? 'Has huido del combate.' : 'El enemigo ha huido.'}</div>`;
     txt += `<div class="resGrid"><div><b>Tus bajas</b><div class="aLine">${loss(res.losses[hs])}</div></div><div><b>Bajas enemigas</b><div class="aLine">${loss(res.losses[1 - hs])}</div></div></div>`;
+    if (res.healed && res.healed[res.winner] && res.healed[res.winner].length) txt += `<div class="center">${Art.uiImg('sk_cruz', 2)} Primeros auxilios: se recuperan <span class="aLine inl">${loss(res.healed[res.winner])}</span></div>`;
     if (wh && res.xp[res.winner]) txt += `<div class="center">${Art.ptImg(wh, 2)} ${U.esc(wh.name)} gana <b>${U.fmt(res.xp[res.winner])}</b> de experiencia.</div>`;
     return this.msg(won ? '¡Victoria!' : 'Derrota', txt);
   },
@@ -1095,6 +1137,14 @@ const UI = {
     this.el.ai.innerHTML = `<span class="pdot" style="background:${p.color}"></span>Turno de ${p.name} (IA)…`;
     this.el.ai.classList.remove('hidden');
     this.refresh();
+  },
+  /* Un jugador queda fuera: aviso en el centro de la pantalla; la partida sigue cuando se confirma */
+  eliminated(p) {
+    const left = G.players.filter(q => q.alive);
+    return this.msg('Jugador eliminado', `<div class="bigIcon elimIcon">${Art.img(Art.spr('art_estandarte', { r: p.color }, p.color), 6)}${Art.uiImg('ui_skull', 4)}</div>
+      <div class="center"><b style="color:${p.color}">${U.esc(p.name)}</b> ha perdido todos sus castillos y héroes: queda fuera de la partida.</div>
+      <div class="center muted">Siguen ${left.map(q => `<span class="pdot" style="background:${q.color}"></span>${U.esc(q.name)}`).join(' ')}</div>`,
+    ['Continuar'], true, { keep: true });
   },
   gameOver(win, p) {
     this.el.ai.classList.add('hidden');

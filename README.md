@@ -105,9 +105,13 @@ Para hacer una copia de seguridad, copia el volumen `/data`. Contiene una carpet
   - 🧠 Inteligencia: da maná.
   - ✨ Potencia: aumenta el daño y la duración de los hechizos.
 
-  Suben de nivel con la experiencia, y en cada nivel eliges entre dos mejoras.
+  Suben de nivel con la experiencia, y en cada nivel eligen un atributo (de dos) y una habilidad (de dos).
+- **12 habilidades** de tres niveles (básico, avanzado, experto); cada héroe aprende como mucho cuatro y empieza con la de su clase:
+  - de mapa: Logística, Exploración, Finanzas y Aprendizaje;
+  - de combate: Ataque, Tiro con arco, Armadura, Primeros auxilios y Balística;
+  - de magia: Hechicería, Misticismo y Resistencia.
 - **Castillos** con 17 edificios. Se construye uno al día en cada castillo:
-  - ayuntamientos, fortificaciones y torres de flechas;
+  - ayuntamientos y fortificaciones: el Fuerte levanta la muralla con su puerta, la Ciudadela el foso y la torre central y el Castillo dos torres laterales;
   - taberna, mercado y gremio de magos de tres niveles;
   - viviendas de criaturas.
 - **Mapa procedural** en tres tamaños, con niebla y minimapa. Contiene:
@@ -116,14 +120,15 @@ Para hacer una copia de seguridad, copia el volumen `/data`. Contiene una carpet
   - lugares que mejoran a los héroes, como altares, academias, fuentes, establos y torres de vigía;
   - campamentos donde reclutar criaturas;
   - monstruos que vigilan las casillas de alrededor.
-- **Combate táctico** en una cuadrícula de 12×8:
+- **Combate táctico** en un tablero de casillas hexagonales de 13×9:
   - las tropas actúan por orden de iniciativa;
   - hay criaturas voladoras, tiradores y habilidades especiales;
   - el héroe lanza un hechizo por ronda;
-  - puedes elegir esperar, defender, dejar el combate en automático o huir.
+  - puedes elegir esperar, defender, dejar el combate en automático o huir;
+  - en los asedios hay muralla, puerta, foso y torres según el nivel del castillo. La catapulta del atacante las derriba en varias rondas: sin Balística apunta al azar; con ella eliges el blanco.
 - **12 hechizos**: 11 de combate y uno de aventura (Regreso).
 - **18 artefactos**.
-- **IA rival** que construye, recluta, explora, conquista y defiende. Puedes jugar contra hasta 3 IA, con varios humanos en la misma pantalla o en línea con amigos.
+- **IA rival** que construye, recluta, explora, conquista y defiende. Recoge los recursos del mapa con héroes secundarios y concentra el ejército en su héroe principal; en Difícil y Experto produce bastantes más criaturas. Puedes jugar contra hasta 3 IA, con varios humanos en la misma pantalla o en línea con amigos.
 
 ## Estructura
 

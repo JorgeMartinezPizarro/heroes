@@ -167,6 +167,7 @@ input.wide, input[type=range].wide { width: 100%; }
 .btnRow.left { justify-content: flex-start; }
 .bigIcon { font-size: 54px; text-align: center; font-family: var(--emoji); line-height: 1.1; margin: 4px 0; }
 .bigIcon img.px { display: inline-block; }
+.elimIcon img.px { vertical-align: middle; margin: 0 6px; }
 .bigNum { font-size: 28px; font-weight: 700; color: var(--gold2); margin-top: 6px; text-shadow: 2px 2px 0 var(--ink); }
 
 /* Castillo */
@@ -259,6 +260,23 @@ input.wide, input[type=range].wide { width: 100%; }
 .lvlOpts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .lvlBtn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px; }
 .lvlBtn .sIcon { font-size: 34px; font-family: var(--emoji); }
+.lvlBtn.on { background: #a8742a; color: #fff6dc; box-shadow: inset 0 0 0 2px var(--gold2); }
+.lvlBtn.on small { color: #fff6dc; }
+.lvlBtn .lvTag { color: var(--gold2); }
+.lvlH { margin: 12px 0 6px; }
+.skills { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 6px 0 10px; }
+.skSlot { background: var(--deep); border: 2px solid var(--ink); box-shadow: inset 2px 2px 0 var(--hi), inset -2px -2px 0 var(--lo); padding: 6px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; min-height: 64px; justify-content: center; }
+.skSlot.empty { opacity: 0.55; }
+.skSlot .skName { font-size: 12px; line-height: 1.1; }
+.skSlot .skLv { font-size: 11px; color: var(--gold2); letter-spacing: 1px; }
+.skills.lvlSk { margin-top: 10px; }
+.skills.lvlSk .skSlot { min-height: 0; padding: 3px; }
+.skills.lvlSk .skName { font-size: 11px; }
+.skRow { display: flex; gap: 4px; flex-wrap: wrap; margin: -2px 0 6px; min-height: 0; }
+.skRow:empty { display: none; }
+.skIcon { position: relative; display: inline-flex; align-items: center; background: var(--deep); border: 2px solid var(--ink); padding: 1px 3px; }
+.skIcon i { font-style: normal; font-size: 10px; color: var(--gold2); margin-left: 2px; }
+.aLine.inl { display: inline-flex; }
 .spellList { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .spRow { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 8px; background: var(--deep); border: 2px solid var(--ink); padding: 6px 8px; }
 .spRow .em { font-size: 24px; }
@@ -296,7 +314,8 @@ input.wide, input[type=range].wide { width: 100%; }
 .cbStats { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 6px 0; }
 .cbCanvasWrap { position: relative; flex: 0 0 auto; }
 #cbCanvas { display: block; image-rendering: pixelated; border: 3px solid var(--ink); box-shadow: 0 0 0 3px var(--gold), 8px 8px 0 rgba(0, 0, 0, .5); }
-#cbHint { min-height: 22px; text-align: center; color: var(--gold2); margin-top: 8px; font-size: 18px; text-shadow: 2px 2px 0 var(--ink); }
+/* width 0 + min-width 100%: el texto se ajusta al ancho del tablero y no lo ensancha (si no, el tablero se movería bajo el ratón al cambiar la ayuda) */
+#cbHint { width: 0; min-width: 100%; min-height: 22px; text-align: center; color: var(--gold2); margin-top: 8px; font-size: 18px; text-shadow: 2px 2px 0 var(--ink); }
 .cbBottom { display: flex; gap: 12px; width: min(1110px, 100%); align-items: stretch; }
 #cbLog { flex: 1; height: 112px; overflow-y: auto; background: var(--deep); border: 2px solid var(--ink); box-shadow: inset 2px 2px 0 var(--lo); padding: 5px 9px; font-size: 13px; }
 #cbLog div:last-child { color: #fff; }
