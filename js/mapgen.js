@@ -10,7 +10,13 @@ const MapGen = {
     neutral: { name: 'Castillos neutrales', labels: ['Ninguno', 'Normal', 'Muchos'] },
   },
   defaults() { return { water: 1, obst: 1, treasure: 1, monsters: 1, neutral: 1 }; },
+  /* Valor de los monstruos de cada nivel de peligro y niveles de criatura que pueden salir */
+  LV: { 1: [600, 1200], 2: [1800, 3200], 3: [4500, 7500], 4: [10000, 16000], 5: [20000, 30000], 6: [36000, 52000] },
+  TIERS: { 1: [1, 1, 2], 2: [1, 2, 2, 3], 3: [2, 3, 3, 4], 4: [3, 4, 4, 5], 5: [4, 5, 5, 6], 6: [5, 6, 6] },
   generate(setup) {
+    // un mapa diseñado (maps.js) en lugar del generador
+    const def = setup.map && typeof Scen !== 'undefined' ? Scen.def(setup.map) : null;
+    if (def) return this.design(setup, def);
     const seed = (setup.seed >>> 0) || ((Math.random() * 1e9) | 0);
     const r = U.seeded(seed);
     const W = setup.size, H = setup.size, N = W * H;
@@ -203,8 +209,7 @@ const MapGen = {
       }
       return null;
     };
-    const LV = { 1: [600, 1200], 2: [1800, 3200], 3: [4500, 7500], 4: [10000, 16000], 5: [20000, 30000], 6: [36000, 52000] };
-    const TIERS = { 1: [1, 1, 2], 2: [1, 2, 2, 3], 3: [2, 3, 3, 4], 4: [3, 4, 4, 5], 5: [4, 5, 5, 6], 6: [5, 6, 6] };
+    const LV = this.LV, TIERS = this.TIERS;
     const monster = (x, y, level) => {
       level = U.clamp(level, 1, 6);
       const tier = U.pick(TIERS[level], r);
@@ -316,6 +321,190 @@ const MapGen = {
     place(Math.round(9 * A * MM), (x, y) => monster(x, y, levelAt(x, y)), (x, y) => castleDist(x, y) >= 5);
 
     g.castlePos = cs;
+    return g;
+  },
+
+  /* ---------- Mapas diseñados (maps.js) ----------
+     Cada casilla de la cuadrícula es un carácter de la leyenda (MAP_KEY y la propia del mapa): terreno, obstáculo,
+     camino u objeto. El trazado es siempre el mismo; la semilla solo decide los detalles (qué monstruo, qué
+     artefacto, cuántos recursos). Los objetos y obstáculos toman el terreno de la casilla de terreno más cercana. */
+  design(setup, def) {
+    const seed = (setup.seed >>> 0) || ((Math.random() * 1e9) | 0);
+    const r = U.seeded(seed);
+    const rows = def.rows, H = rows.length, W = rows[0].length, N = W * H;
+    const key = Object.assign({}, MAP_KEY, def.key || {});
+    const g = {
+      version: 3, seed, w: W, h: H, gen: null,
+      terrain: new Array(N).fill(-1), obst: new Array(N).fill(0), road: new Array(N).fill(0),
+      objects: [], heroes: [], players: [], day: 1, cur: 0, nextId: 1,
+      settings: { difficulty: setup.difficulty }, over: false,
+      scen: { id: def.id, done: [], news: [{ day: 1, title: def.name, text: def.intro, intro: true }], barriers: {}, spots: {}, tags: {} },
+    };
+    const I = (x, y) => y * W + x;
+    const inb = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+    const np = setup.players.length;
+    const order = Scen.order(def, np);
+    // 1. casillas: terreno, obstáculos, caminos, barreras, puntos de aparición y objetos
+    const marks = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const ch = rows[y][x], i = I(x, y);
+      if (ch >= '1' && ch <= '4') { marks.push({ x, y, k: { type: 'start', n: +ch } }); continue; }
+      const k = key[ch];
+      if (!k) throw new Error(`Mapa ${def.id}: el carácter «${ch}» (${x},${y}) no está en la leyenda`);
+      if (k.t !== undefined) g.terrain[i] = k.t;
+      if (k.obst) g.obst[i] = k.obst;
+      if (k.road) g.road[i] = 1;
+      if (k.barrier) (g.scen.barriers[k.barrier] = g.scen.barriers[k.barrier] || []).push([i, k.to]);
+      if (k.spot) (g.scen.spots[k.spot] = g.scen.spots[k.spot] || []).push(i);
+      if (k.type) marks.push({ x, y, k });
+    }
+    // lo que no dice su terreno toma el de la casilla de tierra más cercana (el agua no se contagia)
+    const q = [];
+    for (let i = 0; i < N; i++) if (g.terrain[i] >= 0 && g.terrain[i] !== D.WATER) q.push(i);
+    for (let h = 0; h < q.length; h++) {
+      const u = q[h], ux = u % W, uy = (u / W) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const vx = ux + dx, vy = uy + dy;
+        if (!inb(vx, vy) || g.terrain[I(vx, vy)] >= 0) continue;
+        g.terrain[I(vx, vy)] = g.terrain[u]; q.push(I(vx, vy));
+      }
+    }
+    for (let i = 0; i < N; i++) if (g.terrain[i] < 0) g.terrain[i] = 0;
+
+    // 2. castillos: las salidas de los jugadores y los neutrales
+    const LV = this.LV, TIERS = this.TIERS;
+    const occ = new Uint8Array(N);
+    const add = o => { o.id = g.nextId++; g.objects.push(o); occ[I(o.x, o.y)] = 1; return o; };
+    const guildSpells = () => {
+      const by = l => Object.keys(D.SPELLS).filter(s => D.SPELLS[s].lvl === l);
+      return { 1: U.shuffle(by(1), r).slice(0, 3), 2: U.shuffle(by(2), r).slice(0, 2), 3: U.shuffle(by(3), r).slice(0, 2) };
+    };
+    const facOf = id => (id !== undefined && D.FAC_IDX[id] !== undefined ? D.FAC_IDX[id] : U.ri(0, D.FACTIONS.length - 1, r));
+    // guarnición neutral: cuatro tropas de su facción con el valor del nivel de peligro
+    const garrisonOf = (fac, lvl) => {
+      const cr = D.FACTIONS[fac].creatures, tiers = lvl <= 2 ? [1, 2, 3] : lvl === 3 ? [1, 2, 3, 4] : lvl === 4 ? [2, 3, 4, 5] : [3, 4, 5, 6];
+      const [a, b] = LV[U.clamp(lvl, 1, 6)], each = (a + r() * (b - a)) * 1.3 / tiers.length;
+      const gar = new Array(7).fill(null);
+      tiers.forEach((t, j) => { gar[j] = { cid: cr[t - 1], n: Math.max(1, Math.round(each / D.unitValue(cr[t - 1]))) }; });
+      return gar;
+    };
+    const cs = [];
+    for (const m of marks) {
+      const k = m.k;
+      if (k.type !== 'start' && k.type !== 'castle') continue;
+      const st = k.type === 'start' ? (def.starts[k.n - 1] || {}) : k;
+      const pi = k.type === 'start' ? order.indexOf(k.n) : -1;
+      const fac = pi >= 0 ? setup.players[pi].fac : facOf(st.fac);
+      const o = add({
+        type: 'castle', x: m.x, y: m.y, fac, owner: pi, name: st.name || D.CASTLE_NAMES[cs.length % D.CASTLE_NAMES.length],
+        built: { hall1: 1, tavern: 1, dw1: 1, dw2: 1 }, avail: new Array(D.TIERS).fill(0),
+        garrison: new Array(7).fill(null), guild: guildSpells(), builtToday: false, visited: {},
+      });
+      if (pi < 0) {
+        o.built.fort = 1; o.built.dw3 = 1;
+        for (const b of k.built || []) o.built[b] = 1;
+        o.garrison = garrisonOf(fac, k.garrison || 3);
+      }
+      if (k.tag) g.scen.tags[k.tag] = o.id;
+      cs.push({ x: m.x, y: m.y, fac, owner: pi, start: k.type === 'start' });
+      // las salidas toman el terreno de su facción alrededor del castillo
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+        const x = m.x + dx, y = m.y + dy;
+        if (!inb(x, y)) continue;
+        const i = I(x, y);
+        if (k.type === 'start' && dx * dx + dy * dy <= 6 && g.terrain[i] !== D.WATER && !g.obst[i]) g.terrain[i] = D.FACTIONS[fac].terrain;
+        if (Math.abs(dx) <= 1 && dy >= -1 && dy <= 1) { g.obst[i] = 0; occ[i] = Math.max(occ[i], 2); }
+      }
+      g.road[I(m.x, m.y)] = 1;
+    }
+    const players = cs.filter(c => c.owner >= 0);
+    const near = (list, x, y) => list.reduce((b, c) => (!b || U.dist(c.x, c.y, x, y) < U.dist(b.x, b.y, x, y) ? c : b), null);
+
+    // 3. objetos
+    const pass = i => g.terrain[i] !== D.WATER && !g.obst[i];
+    const freeAt = (x, y) => x > 0 && y > 0 && x < W - 1 && y < H - 1 && pass(I(x, y)) && !occ[I(x, y)];
+    const LK = Math.max(1, W / 56);
+    const levelAt = (x, y) => {
+      const c = near(players, x, y), d = (c ? U.dist(c.x, c.y, x, y) : 30) / LK;
+      return d < 9 ? 1 : d < 14 ? 2 : d < 20 ? 3 : W >= 72 && d >= 27 ? 5 : 4;
+    };
+    const monster = (x, y, level) => {
+      level = U.clamp(level, 1, 6);
+      const cid = U.pick(D.CR_BY_TIER[U.pick(TIERS[level], r)], r);
+      const [a, b] = LV[level];
+      return add({ type: 'monster', x, y, cid, n: Math.max(1, Math.round((a + r() * (b - a)) / D.unitValue(cid))) });
+    };
+    const nOf = n => (Array.isArray(n) ? U.ri(n[0], n[1], r) : n);
+    const named = (x, y, k) => {
+      const o = add({ type: 'monster', x, y, cid: k.cid, n: nOf(k.n) });
+      if (k.name) o.name = k.name;
+      if (k.loot) o.loot = { gold: k.loot.gold || 0, art: k.loot.art ? U.pick(D.ART_BY_TIER[k.loot.art], r) : null };
+      return o;
+    };
+    // guardián en una casilla vecina libre (mejor fuera del camino)
+    const guard = (o, spec) => {
+      if (!spec) return null;
+      if (spec === 'half') { if (r() < 0.5) return null; spec = 'auto'; }
+      const lvl = typeof spec === 'number' ? spec : spec === 'auto2' ? Math.max(2, levelAt(o.x, o.y)) : spec === 'auto3' ? Math.max(3, levelAt(o.x, o.y)) : levelAt(o.x, o.y);
+      const cand = U.shuffle(U.DIRS8.slice(), r).map(([dx, dy]) => [o.x + dx, o.y + dy]).filter(([x, y]) => freeAt(x, y));
+      cand.sort((a, b) => g.road[I(a[0], a[1])] - g.road[I(b[0], b[1])]);
+      if (!cand.length) return null;
+      const [x, y] = cand[0];
+      return typeof spec === 'object' ? named(x, y, spec) : monster(x, y, lvl);
+    };
+    const resAmt = res => res === 'gold' ? U.ri(5, 10, r) * 100 : D.isRare(res) ? U.ri(2, 4, r) : U.ri(4, 8, r);
+    const pend = [];
+    for (const m of marks) {
+      const k = m.k, { x, y } = m;
+      let o = null;
+      switch (k.type) {
+        case 'start': case 'castle': continue;
+        case 'mine': {
+          const kind = k.kind === 'own' ? D.FACTIONS[near(cs, x, y).fac].rare : k.kind === 'rare' ? U.pick(D.RARE, r) : k.kind;
+          o = add({ type: 'mine', kind, owner: -1, x, y });
+          break;
+        }
+        case 'res': { const res = k.res || (r() < 0.35 ? 'gold' : D.pickRes(r)); o = add({ type: 'res', res, amt: k.amt || resAmt(res), x, y }); break; }
+        case 'art': o = add({ type: 'art', art: k.art || U.pick(D.ART_BY_TIER[k.tier || 1], r), x, y }); break;
+        case 'monster':
+          o = k.cid ? named(x, y, k) : monster(x, y, k.level || levelAt(x, y) + (k.plus || 0));
+          break;
+        case 'site': {
+          const kind = k.kind === 'altar' ? 'altar_' + U.pick(['att', 'def', 'int', 'pow'], r) : k.kind;
+          o = add({ type: 'site', kind, x, y, visited: {} });
+          if (kind === 'windmill') o.week = -1;
+          if (kind === 'shrine') {
+            const lvl = k.lvl || 1 + U.weighted([5, 3, 2], r);
+            o.spell = U.pick(Object.keys(D.SPELLS).filter(s => D.SPELLS[s].lvl === lvl), r);
+            if (k.guard === undefined && lvl > 1) pend.push([o, lvl + 1]);
+          }
+          break;
+        }
+        case 'dwelling': {
+          const tier = k.tier || 1 + U.weighted([4, 3, 2, 1], r);
+          const cid = k.cid || U.pick(D.CR_BY_TIER[tier], r);
+          o = add({ type: 'dwelling', cid, avail: { 1: 12, 2: 7, 3: 4, 4: 3 }[D.CR[cid].tier] || 2, x, y });
+          if (k.guard === undefined) pend.push([o, D.CR[cid].tier]);
+          break;
+        }
+        case 'bank': {
+          const lvl = U.clamp(k.level || levelAt(x, y) + (r() < 0.4 ? 1 : 0), 2, 5);
+          const und = D.FACTIONS[D.FAC_IDX.necro];
+          const pool = und.creatures.filter(cid => D.CR[cid].tier <= Math.min(5, lvl + 1));
+          const [a, b] = LV[lvl], total = (a + r() * (b - a)) * 1.4;
+          const army = new Array(7).fill(null), n = Math.min(4, pool.length);
+          for (let j = 0; j < n; j++) { const cid = pool[pool.length - 1 - j]; army[j] = { cid, n: Math.max(1, Math.round(total / n / D.unitValue(cid))) }; }
+          o = add({ type: 'bank', kind: 'crypt', x, y, army, gold: lvl * 600 + U.ri(2, 6, r) * 100, art: r() < 0.35 + lvl * 0.1 ? U.pick(D.ART_BY_TIER[lvl >= 4 ? 2 : 1], r) : null, looted: false });
+          break;
+        }
+        case 'sign': o = add({ type: 'sign', x, y, title: k.title, text: k.text }); break;
+        default: o = add({ type: k.type, x, y });
+      }
+      if (k.tag) g.scen.tags[k.tag] = o.id;
+      if (k.guard) pend.push([o, k.guard]);
+    }
+    // los guardianes, cuando ya está todo colocado (no ocupan la casilla de otro objeto)
+    for (const [o, spec] of pend) guard(o, spec);
     return g;
   },
 

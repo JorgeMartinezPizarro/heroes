@@ -480,6 +480,9 @@ const Game = {
         }
         return this.note(h, P.name, 'Alguien llegó antes: el carro está vacío.');
       }
+      case 'sign':
+        if (human) await UI.msg(U.esc(o.title), `<div class="bigIcon">${Art.img(Art.spr('obj_sign'), 4)}</div><div class="story">${Scen.html(o.text)}</div>`);
+        return;
       case 'dwelling': {
         if (human) await UI.dwelling(h, o);
         else {
@@ -631,6 +634,15 @@ const Game = {
     for (let i = 0; i < k; i++) { army[i] = { cid: m.cid, n: base + (rest > 0 ? 1 : 0) }; rest--; }
     return army;
   },
+  /* El botín de un guardián con nombre (mapas diseñados) */
+  async lootOf(h, m) {
+    const p = G.players[h.owner], L = m.loot;
+    if (L.gold) { p.res.gold += L.gold; R.float(m.x, m.y, `+${L.gold}`, null, Art.trim(Art.spr('ri_gold'))); }
+    if (L.art) h.arts.push(L.art);
+    const nm = U.esc(m.name || D.CR[m.cid].name);
+    if (this.isHuman(h.owner) || this.seenByViewer(m.x, m.y)) UI.feed(`${G.players[h.owner].name} vence a ${m.name || D.CR[m.cid].name}.`);
+    await this.note(h, nm, `<div class="bigIcon">${L.art ? Art.artImg(L.art, 5) : Art.uiImg('ui_skull', 4)}</div><b>${nm}</b> ha caído.${L.gold ? `<br>Entre sus restos encuentras <b>${L.gold}</b> ${Art.resIcon('gold')}.` : ''}${L.art ? `<br>${D.artTip(L.art)}` : ''}`);
+  },
   async fightMonster(h, m) {
     return this.battle(h, { hero: null, army: this.splitMonster(m), owner: -1, monster: m });
   },
@@ -650,6 +662,7 @@ const Game = {
     if (res.winner === 0) {
       if (def.hero) this.killHero(def.hero, res.retreat === 1);
       if (def.monster) this.removeObj(def.monster);
+      if (def.monster && def.monster.loot && G.heroes.includes(h)) await this.lootOf(h, def.monster);
       if (G.heroes.includes(h)) await this.gainXp(h, res.xp[0]);
     } else {
       if (def.monster) {
@@ -995,6 +1008,8 @@ const Game = {
   newDay() {
     G.day++;
     if ((G.day - 1) % 7 === 0) this.newWeek();
+    // mapas diseñados: los sucesos del día (se anuncian a cada jugador al empezar su turno)
+    if (G.scen) Scen.onDay();
   },
   newWeek() {
     for (const c of this.castles()) for (let t = 1; t <= D.TIERS; t++) c.avail[t - 1] += this.growth(c, t);

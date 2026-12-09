@@ -284,3 +284,19 @@ SPR.art_cinturon = { rows: [
   '.BBy....yBB.',
   '...yyyyyy...',
 ] };
+
+/* Cartel de madera (mapas diseñados): se lee al visitarlo */
+SPR.obj_sign = { rows: [
+  '.TTTTTTTTTTTT.',
+  'TttttttttttttT',
+  'TtnnntnnnnnttT',
+  'TttttttttttttT',
+  'TtnnnnntnntttT',
+  'TttttttttttttT',
+  '.TTTTTbBTTTTT.',
+  '......bB......',
+  '......bB......',
+  '......bB......',
+  '....e.bB.e....',
+  '...eeebBeee...',
+], pal: { t: '#d9b27c', T: '#8a6440', n: '#5b3a22', e: '#4fae3c' } };

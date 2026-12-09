@@ -114,7 +114,7 @@ const Online = {
       const who = s ? (s.name === null ? '<i>invitación pendiente</i>' : U.esc(s.name)) : `IA (${U.esc(x.name)})`;
       return `<span class="pdot" style="background:${x.color}"></span>${who}`;
     }).join(' · ');
-    return { hostName, color: p.color, colorName: (D.PLAYER_COLORS[meta.seat] || {}).name || '', facName: D.FACTIONS[p.fac] ? D.FACTIONS[p.fac].name : '', map: `${state.w}×${state.h}`, others, started: true };
+    return { hostName, color: p.color, colorName: (D.PLAYER_COLORS[meta.seat] || {}).name || '', facName: D.FACTIONS[p.fac] ? D.FACTIONS[p.fac].name : '', map: state.scen && Scen.def(state.scen.id) ? Scen.def(state.scen.id).name : `${state.w}×${state.h}`, others, started: true };
   },
   rules() {
     return `<li>Este navegador recuerda la partida: la tienes en el menú, en «Cargar partida». Desde otro dispositivo, abre otra vez tu enlace.</li>
@@ -289,7 +289,8 @@ const Online = {
     if (UI.sel && UI.sel.type === 'hero' && !Game.heroesOf(this.seat).some(h => h.id === UI.sel.id)) UI.sel = null;
     UI.path = null; UI.pathKey = null;
     R.fogDirty = true; R.dirty = true;
-    if (first || !prev || prev.gid !== G.gid) R.prerender();
+    // también cuando un suceso del mapa ha cambiado el terreno (un paso que se abre)
+    if (first || !prev || prev.gid !== G.gid || (prev.terrainRev || 0) !== (G.terrainRev || 0)) R.prerender();
     this.renderChip();
     UI.refresh();
   },
@@ -648,7 +649,8 @@ const Online = {
     else st = `Esperando a que ${U.esc(host.name || 'quien la creó')} la empiece`;
     if (!mine.host && mine.name && it.name !== mine.name) this.touch(it.id, it.seat, { name: mine.name });
     if (!mine.host && mine.name) row.querySelector('[data-who]').innerHTML = `como <strong>${U.esc(mine.name)}</strong>`;
-    row.querySelector('[data-st]').innerHTML = `${st} · mapa ${meta.setup.size}×${meta.setup.size} · ${U.esc(Saves.whenText({ when: meta.updated }))}`;
+    const md = Scen.def(meta.setup.map);
+    row.querySelector('[data-st]').innerHTML = `${st} · ${md ? U.esc(md.name) : `mapa ${meta.setup.size}×${meta.setup.size}`} · ${U.esc(Saves.whenText({ when: meta.updated }))}`;
     row.querySelector('[data-pl]').innerHTML = Saves.playersHtml({ players: ps.map(p => ({ name: p.name || 'Invitación', color: p.color, fac: p.fac, type: p.type === 'ai' ? 'ai' : 'human' })), viewer: (ps.find(p => p.slot === meta.seat) || {}).idx });
   },
 };

@@ -189,7 +189,7 @@ const AI = {
       case 'monster': {
         const ms = Game.monsterStr(o);
         if (myStr < ms * Game.aiLevel().fight) return 0;
-        let v = ms * 0.35;
+        let v = ms * 0.35 + (o.loot ? o.loot.gold + (o.loot.art ? 1800 * D.ARTIFACTS[o.loot.art].tier : 0) : 0);
         for (const q of G.objects) {
           if (q === o || q.type === 'monster' || q.type === 'castle') continue;
           if (U.cheb(q.x, q.y, o.x, o.y) <= 2) v += this.valueOf(q, h, myStr, main) * 0.6;

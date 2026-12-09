@@ -139,6 +139,16 @@ Para hacer una copia de seguridad, copia el volumen `/data`. Contiene una carpet
   - en los asedios hay muralla, puerta, foso y torres según lo que haya construido el castillo. La catapulta del atacante las derriba en varias rondas: sin Balística apunta al azar; con ella eliges el blanco.
 - **12 hechizos**: 11 de combate y uno de aventura (Regreso).
 - **18 artefactos**.
+- **Cinco mapas diseñados**, además del generador de mapas aleatorios. Cada uno tiene su historia, carteles, guardianes con nombre que guardan un botín y sucesos que cambian la partida a mitad:
+
+  | Mapa | Jugadores | De qué va |
+  |---|---|---|
+  | El Vado de los Reyes | 2 | Dos reinos separados por un río. En la isla del centro, una hidra vieja guarda la corona del rey. |
+  | La Corona de Escarcha | 2–4 | Cuatro valles helados que solo se comunican por la cumbre, donde está la ciudadela de un archimago, hasta que llega el deshielo. |
+  | Las Arenas de Kesh | 2–3 | Tres oasis y una ciudad sepultada por las dunas que una tormenta deja al descubierto. |
+  | El Archipiélago de la Bruma | 2–4 | Islas unidas por lenguas de arena; con la gran bajamar aparecen caminos nuevos. |
+  | La Grieta del Abismo | 2–4 | Una grieta de fuego que escupe hordas cada semana mientras su fortaleza siga en manos de los demonios. |
+
 - **IA rival** que construye, recluta, explora, conquista y defiende. Recoge los recursos del mapa con héroes secundarios, concentra el ejército en su héroe principal, deja guarnición tras sus murallas y compra en el mercado el recurso raro que le falta; en Difícil y Experto produce bastantes más criaturas. Puedes jugar contra hasta 3 IA, con varios humanos en la misma pantalla o en línea con amigos.
 
 ## Estructura
@@ -149,7 +159,8 @@ Para hacer una copia de seguridad, copia el volumen `/data`. Contiene una carpet
 | `js/sprites.js` | Sprites en pixel art dibujados como cuadrículas de letras: criaturas, héroes, retratos, vegetación, recursos y lugares. |
 | `js/icons.js` | Iconos en pixel art: artefactos, hechizos, atributos, edificios y recursos en línea. |
 | `js/art.js` | Motor gráfico: convierte las cuadrículas en imágenes con contorno y sombreado, genera castillos y minas por facción y pinta el terreno píxel a píxel. |
-| `js/mapgen.js` | Generador de mapas: terreno, caminos y colocación de objetos. |
+| `js/mapgen.js` | Generador de mapas aleatorios (terreno, caminos y colocación de objetos) y constructor de los mapas diseñados. |
+| `js/maps.js` | Mapas diseñados: cada uno es una cuadrícula de texto (un carácter por casilla, con su leyenda al principio del archivo), con su historia, carteles, guardianes y sucesos. Para hacer un mapa nuevo, basta con añadir otro a la lista. |
 | `js/game.js` | Reglas: movimiento, economía, interacciones, turnos y experiencia. |
 | `js/combat.js` | Motor de combate, IA de combate y su dibujo. |
 | `js/ai.js` | IA del mapa de aventura. |

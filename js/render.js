@@ -443,6 +443,7 @@ const R = {
         break;
       case 'wagon': this.shadow(ctx, mx, by - 3 * PX, 20, 4); this.d(ctx, Art.spr('obj_wagon'), mx, by - PX); break;
       case 'remains': this.d(ctx, Art.spr('obj_remains'), mx, by - 2 * PX); break;
+      case 'sign': this.shadow(ctx, mx, by - 3 * PX, 12, 3); this.d(ctx, Art.spr('obj_sign'), mx, by - 2 * PX); break;
       case 'bank': this.d(ctx, Art.spr(D.BANKS[o.kind].spr), mx, by); break;
       case 'res':
         this.shadow(ctx, mx, by - 4 * PX, 14, 4);

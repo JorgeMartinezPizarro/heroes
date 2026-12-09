@@ -193,6 +193,7 @@ Object.assign(UI, {
       <li><b>Castillos:</b> clic en el edificio para llevar allí al héroe (entra al llegar) o, si no hay héroe seleccionado, para abrirlo; doble clic lo abre directamente, igual que la lista de castillos o la tecla C.</li>
       <li><b>Castillos:</b> construye un edificio al día, recluta criaturas de seis niveles, contrata héroes en la taberna y aprende hechizos en el gremio de magos. Las flechas ◀ ▶ de la ficha (o las teclas ← →) pasan al castillo o héroe siguiente.</li>
       <li><b>Guarnición:</b> en la ficha del castillo, clic en el retrato del héroe de visita y luego en el hueco de la guarnición para subirlo: defiende el castillo tras las murallas, las tropas de la guarnición se unen a su ejército y la puerta queda libre para otro héroe o para contratar uno. Para sacarlo, lo mismo al revés.</li>
+      <li><b>Mapas:</b> en «Nueva partida» eliges un mapa aleatorio (con sus opciones) o uno de los cinco mapas diseñados: El Vado de los Reyes (un duelo), La Corona de Escarcha, Las Arenas de Kesh, El Archipiélago de la Bruma y La Grieta del Abismo. Cada uno tiene su historia, que se cuenta al empezar, carteles que se leen al visitarlos, guardianes con nombre que guardan un botín y sucesos que cambian la partida a mitad: se anuncian a todos el día que ocurren. Su trazado es siempre el mismo; lo que hay en cada sitio cambia de una partida a otra. Si dejas la facción en «Aleatoria», te toca la de la historia.</li>
       <li><b>Mapa:</b> recoge recursos, conquista minas (producen cada día), busca artefactos, cofres, hogueras, carros, molinos, criptas y lugares que mejoran a tus héroes. Los monstruos vigilan las casillas de alrededor: para coger un tesoro vigilado hay que vencer antes a su guardián.</li>
       <li><b>Generador de mapas:</b> elige tamaño (hasta 128×128), agua, bosques, tesoros, monstruos y castillos neutrales; la vista previa muestra la forma del terreno del mapa que se jugará (los castillos, las minas y los monstruos se descubren jugando). «Otro mapa» cambia la semilla.</li>
       <li><b>Atributos:</b> ${Art.statImg('att', 1)} Fuerza suma ataque a tus criaturas, ${Art.statImg('def', 1)} Defensa suma defensa, ${Art.statImg('int', 1)} Inteligencia da maná y ${Art.statImg('pow', 1)} Potencia hace más fuertes tus hechizos.</li>
@@ -236,14 +237,16 @@ Object.assign(UI, {
         </section>
         <section class="mCard mMap">
           <h3>Mapa</h3>
-          <div class="mapTop"><label>Tamaño<select id="mSize"${dis}>${sizes}</select></label>
+          <div class="mapTop"><label id="mSizeL">Tamaño<select id="mSize"${dis}>${sizes}</select></label>
             <label>Dificultad<select id="mDiff"${dis}>${D.DIFFICULTY.map((t, i) => `<option value="${i}">${t}</option>`).join('')}</select></label></div>
           <div class="genBox">
             <div class="genPrev"><canvas id="mPrev"></canvas><div class="muted small" id="mPrevInfo"></div></div>
             <div class="genOpts">
-              ${Object.entries(MapGen.OPTS).map(([k, o]) => `<label>${o.name}<select data-gen="${k}"${dis}>${o.labels.map((t, i) => `<option value="${i}">${t}</option>`).join('')}</select></label>`).join('')}
-              ${host ? `<label>Semilla<input id="mSeed" placeholder="aleatoria" size="10"></label>
-              <button id="mReroll" class="mini" data-tip="Genera otro mapa con las mismas opciones">${Art.uiImg('ui_end', 1)} Otro mapa</button>` : ''}
+              <label class="mapPick">Mapa<select id="mMap"${dis}><option value="">Aleatorio</option>${MAPS.map(m => `<option value="${m.id}">${U.esc(m.name)}</option>`).join('')}</select></label>
+              <div id="mMapInfo" class="mapInfo hidden"></div>
+              ${Object.entries(MapGen.OPTS).map(([k, o]) => `<label class="genOnly">${o.name}<select data-gen="${k}"${dis}>${o.labels.map((t, i) => `<option value="${i}">${t}</option>`).join('')}</select></label>`).join('')}
+              ${host ? `<label class="genOnly">Semilla<input id="mSeed" placeholder="aleatoria" size="10"></label>
+              <button id="mReroll" class="mini genOnly" data-tip="Genera otro mapa con las mismas opciones">${Art.uiImg('ui_end', 1)} Otro mapa</button>` : ''}
             </div>
           </div>
           <div class="btnRow">${host ? `<button class="primary big" id="mStart">${Art.uiImg('stat_att', 2)} Empezar partida</button>`
@@ -257,6 +260,17 @@ Object.assign(UI, {
     const gen0 = Object.assign(MapGen.defaults(), setup.gen || {});
     setup.slots.forEach((x, i) => { $('pt' + i).value = x.type; $('pf' + i).value = String(x.fac); $('pn' + i).value = x.name || ''; });
     $('mSize').value = String(setup.size);
+    $('mMap').value = Scen.def(setup.map) ? setup.map : '';
+    // mapa diseñado: su tamaño y su trazado son fijos (sin opciones del generador); su ficha, sin desvelar lo que hay
+    const plTxt = d => (d.players[0] === d.players[1] ? `${d.players[0]} jugadores` : `de ${d.players[0]} a ${d.players[1]} jugadores`);
+    const mapMode = () => {
+      const d = Scen.def($('mMap').value);
+      this.el.menu.querySelectorAll('.genOnly').forEach(e => e.classList.toggle('hidden', !!d));
+      $('mSizeL').classList.toggle('hidden', !!d);
+      $('mMapInfo').classList.toggle('hidden', !d);
+      if (d) $('mMapInfo').innerHTML = `<b>${U.esc(d.name)}</b><span>${U.esc(d.desc)}</span><span class="muted small">${plTxt(d)} · ${d.rows[0].length}×${d.rows.length}</span>`;
+    };
+    mapMode();
     $('mDiff').value = String(setup.difficulty);
     this.el.menu.querySelectorAll('[data-gen]').forEach(s => { s.value = String(gen0[s.dataset.gen] ?? 1); });
     if (host) $('mSeed').value = setup.seedTxt || '';
@@ -265,6 +279,7 @@ Object.assign(UI, {
     const readSetup = () => ({
       slots: [0, 1, 2, 3].map(i => { const t = $('pt' + i).value; return { type: t, fac: +$('pf' + i).value, name: t === 'human' ? U.cleanName($('pn' + i).value) : '' }; }),
       size: +$('mSize').value, difficulty: +$('mDiff').value, seed, seedTxt: host ? $('mSeed').value.trim() : setup.seedTxt || '', gen: readGen(),
+      map: $('mMap').value,
     });
     const seats = () => (Room.meta ? Room.meta.seats : []);
     // ---- la partida que saldrá: la vista previa usa la misma semilla y las mismas facciones
@@ -274,22 +289,26 @@ Object.assign(UI, {
       for (const ch of s.seedTxt) sd = (sd * 31 + ch.charCodeAt(0)) >>> 0;
       return sd || 1;
     };
-    // las facciones aleatorias salen de la semilla para que la vista previa coincida con la partida
-    const resolve = (ps, sd) => {
+    // las facciones aleatorias salen de la semilla para que la vista previa coincida con la partida;
+    // en un mapa diseñado, cada salida sugiere la suya (la de su historia)
+    const resolve = (ps, sd, def) => {
       const rr = U.seeded((sd ^ 0x5bd1e995) >>> 0);
       const used = new Set(ps.filter(p => p.fac >= 0).map(p => p.fac));
-      for (const p of ps) if (p.fac < 0) {
+      ps.forEach((p, k) => {
+        if (p.fac >= 0) return;
+        const pref = def ? Scen.suggested(def, ps.length, k) : -1;
         const free = D.FACTIONS.map((_, i) => i).filter(i => !used.has(i));
-        p.fac = free.length ? U.pick(free, rr) : U.ri(0, 5, rr);
+        p.fac = pref >= 0 && !used.has(pref) ? pref : free.length ? U.pick(free, rr) : U.ri(0, 5, rr);
         used.add(p.fac);
-      }
+      });
       return ps;
     };
     const gameSetup = s => {
       const sd = curSeed(s), ps = Room.players(s, seats());
       // los invitados que ya han aceptado llegan con su nombre
       const players = s.slots.map((x, i) => x.type === 'none' ? null : { type: x.type, fac: x.fac, name: x.type === 'human' ? x.name : x.type === 'friend' ? (ps.find(p => p.slot === i).name || '') : '' }).filter(Boolean);
-      return { players: resolve(players, sd), size: s.size, difficulty: s.difficulty, seed: sd, gen: Object.assign(MapGen.defaults(), s.gen) };
+      const def = Scen.def(s.map);
+      return { players: resolve(players, sd, def), size: def ? def.rows[0].length : s.size, difficulty: s.difficulty, seed: sd, gen: Object.assign(MapGen.defaults(), s.gen), map: def ? def.id : '' };
     };
     let pvTimer = null;
     const preview = () => {
@@ -298,11 +317,13 @@ Object.assign(UI, {
         if (!$('mPrev')) return;
         const st = gameSetup(readSetup());
         if (st.players.length < 2) { $('mPrevInfo').textContent = 'Elige al menos dos jugadores.'; return; }
+        const def = Scen.def(st.map);
+        if (def && (st.players.length < def.players[0] || st.players.length > def.players[1])) { $('mPrevInfo').textContent = `${def.name} es para ${plTxt(def)}.`; return; }
         const t0 = performance.now();
         const g = MapGen.generate(st);
         MapGen.preview(g, $('mPrev'), Math.max(1, Math.floor(384 / g.w)));
         const n = t => g.objects.filter(o => o.type === t).length;
-        $('mPrevInfo').innerHTML = `${g.w}×${g.h} · ${n('castle')} castillos · ${n('mine')} minas · ${n('monster')} monstruos<br>${st.players.map((p, i) => `<span class="pdot" style="background:${D.PLAYER_COLORS[i].c}"></span>${D.FACTIONS[p.fac].name}`).join(' ')}<br><small>semilla ${st.seed} · ${Math.round(performance.now() - t0)} ms</small>`;
+        $('mPrevInfo').innerHTML = `${def ? `<b>${U.esc(def.name)}</b> · ${g.w}×${g.h}` : `${g.w}×${g.h} · ${n('castle')} castillos · ${n('mine')} minas · ${n('monster')} monstruos`}<br>${st.players.map((p, i) => `<span class="pdot" style="background:${D.PLAYER_COLORS[i].c}"></span>${D.FACTIONS[p.fac].name}`).join(' ')}<br><small>semilla ${st.seed} · ${Math.round(performance.now() - t0)} ms</small>`;
       }, 120);
     };
     // ---- tarjetas: castillo de su facción con el color que tendrá (o «?»), nombre o estado del invitado y su enlace
@@ -391,6 +412,7 @@ Object.assign(UI, {
       };
     }
     $('mSize').onchange = changed;
+    $('mMap').onchange = () => { mapMode(); changed(); };
     $('mDiff').onchange = changed;
     this.el.menu.querySelectorAll('[data-gen]').forEach(s => { s.onchange = changed; });
     $('mSeed').oninput = changed;
@@ -401,6 +423,8 @@ Object.assign(UI, {
       Room.changed(s);
       const st = gameSetup(s), ps = Room.players(s, seats());
       if (st.players.length < 2) return this.msg('Jugadores', 'Necesitas al menos dos jugadores.');
+      const def = Scen.def(st.map);
+      if (def && (st.players.length < def.players[0] || st.players.length > def.players[1])) return this.msg('Mapa', `<b>${U.esc(def.name)}</b> es para ${plTxt(def)}. Cambia los jugadores o elige otro mapa.`);
       if (!st.players.some(p => p.type === 'human')) return this.msg('Jugadores', 'Necesitas al menos un jugador humano.');
       // los invitados que aún no han aceptado no tienen nombre: lo eligen al aceptar (el servidor evita que se repita)
       const finalNames = ps.filter(p => !p.pending).map(p => p.name.toLowerCase());

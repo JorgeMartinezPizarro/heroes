@@ -40,7 +40,7 @@ const Room = {
     }) : [{ type: 'human', fac: -1, name: p.myName || '' }, { type: 'ai', fac: -1, name: '' }, { type: 'none', fac: -1, name: '' }, { type: 'none', fac: -1, name: '' }];
     return {
       slots, size: (last && last.size) || p.mSize || 48, difficulty: last ? last.difficulty : (p.mDiff ?? 1),
-      seed: 1 + Math.floor(Math.random() * 1e9), seedTxt: '', gen: UI.genOpts(),
+      seed: 1 + Math.floor(Math.random() * 1e9), seedTxt: '', gen: UI.genOpts(), map: (last && Scen.def(last.map) && last.map) || '',
     };
   },
   link(slot) { const t = this.meta && this.meta.tokens && this.meta.tokens[slot]; return t ? Online.url(this.id, t) : null; },
@@ -79,7 +79,7 @@ const Room = {
     const others = ps.filter(p => p.slot !== meta.seat).map(p => `<span class="pdot" style="background:${p.color}"></span>${p.type === 'ai' ? `IA (${U.esc(p.name)})` : p.pending ? '<i>invitación pendiente</i>' : U.esc(p.name)}`).join(' · ');
     return {
       hostName: host.name || '', color: me.color, colorName: me.colorName || '', facName: me.fac >= 0 ? D.FACTIONS[me.fac].name : 'facción aleatoria',
-      map: `${meta.setup.size}×${meta.setup.size}`, others, started: false,
+      map: Scen.def(meta.setup.map) ? Scen.def(meta.setup.map).name : `${meta.setup.size}×${meta.setup.size}`, others, started: false,
     };
   },
   open(o) {
@@ -114,7 +114,7 @@ const Room = {
   /* ---------- Ajustes (quien la creó): se guardan solos ---------- */
   changed(setup) {
     this.setup = setup;
-    UI.prefs.setup = { slots: setup.slots.map(x => ({ type: x.type, fac: x.fac, name: x.type === 'human' ? x.name : '' })), size: setup.size, difficulty: setup.difficulty };
+    UI.prefs.setup = { slots: setup.slots.map(x => ({ type: x.type, fac: x.fac, name: x.type === 'human' ? x.name : '' })), size: setup.size, difficulty: setup.difficulty, map: setup.map || '' };
     UI.savePrefs();
     if (this.local || !this.host) return;
     this.dirty = true;

@@ -367,6 +367,7 @@ function cleanSetup(s) {
     slots, size: MAP_SIZES.includes(s.size) ? s.size : 48, difficulty: [0, 1, 2, 3].includes(s.difficulty) ? s.difficulty : 1,
     seed: Number.isInteger(s.seed) && s.seed > 0 && s.seed < 2 ** 32 ? s.seed : 1 + crypto.randomInt(1e9),
     seedTxt: String(s.seedTxt || '').slice(0, 40), gen,
+    map: typeof s.map === 'string' && /^[a-z0-9_-]{1,24}$/.test(s.map) ? s.map : '',
   };
 }
 /* Los asientos siguen a las tarjetas: el del anfitrión, en su tarjeta «Humano»; uno por invitado, con su enlace,

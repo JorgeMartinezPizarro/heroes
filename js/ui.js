@@ -315,15 +315,17 @@ const UI = {
     if (last.combat) {
       let what = '';
       if (hh) what = hh.name;
-      else if (o && o.type === 'monster') what = D.CR[o.cid].name;
+      else if (o && o.type === 'monster') what = this.monName(o);
       else if (o && o.type === 'castle') what = o.name;
-      else if (o && Game.guardOf(o)) return { kind: 'attack', path, label: `Atacar: ${D.CR[Game.guardOf(o).cid].name} y después ${this.visitLabel(o).toLowerCase()}` };
-      else { const gm = Game.guardMap().get(Game.idx(last.x, last.y)); if (gm) what = D.CR[gm.cid].name; }
+      else if (o && Game.guardOf(o)) return { kind: 'attack', path, label: `Atacar: ${this.monName(Game.guardOf(o))} y después ${this.visitLabel(o).toLowerCase()}` };
+      else { const gm = Game.guardMap().get(Game.idx(last.x, last.y)); if (gm) what = this.monName(gm); }
       return { kind: 'attack', path, label: o && o.type === 'castle' ? `Asediar ${what}` : `Atacar${what ? ': ' + what : ''}` };
     }
     if (last.interact) return { kind: 'visit', path, label: this.visitLabel(o) };
     return { kind: 'move', path, label: 'Mover aquí' };
   },
+  /* Nombre de un monstruo del mapa: los guardianes de los mapas diseñados tienen el suyo */
+  monName(m) { return m.name ? `${m.name} (${D.CR[m.cid].name.toLowerCase()})` : D.CR[m.cid].name; },
   visitLabel(o) {
     if (!o) return 'Visitar';
     switch (o.type) {
@@ -338,6 +340,7 @@ const UI = {
       case 'wagon': return 'Registrar el carro';
       case 'remains': return 'Registrar los restos';
       case 'bank': return o.looted ? `Visitar: ${D.BANKS[o.kind].name}` : `Saquear: ${D.BANKS[o.kind].name}`;
+      case 'sign': return `Leer: ${o.title}`;
       default: return 'Visitar';
     }
   },
@@ -601,7 +604,7 @@ const UI = {
         case 'art': s += D.artTip(o.art); break;
         case 'monster': {
           const c = D.CR[o.cid];
-          s += `<div class="tipHead">${Art.crImg(o.cid, 2)}<b>${c.name}</b></div>${D.countWord(o.n)}<br>${this.threatHtml(Game.monsterStr(o))}<br><span class="muted">${D.creatureTip(o.cid).split('<br>').slice(1).join('<br>')}</span>`;
+          s += `<div class="tipHead">${Art.crImg(o.cid, 2)}<b>${o.name ? U.esc(o.name) : c.name}</b></div>${o.name ? `<span class="muted">${c.name}</span><br>` : ''}${D.countWord(o.n)}<br>${o.loot ? `<span class="okTxt">Guarda un botín</span><br>` : ''}${this.threatHtml(Game.monsterStr(o))}<br><span class="muted">${D.creatureTip(o.cid).split('<br>').slice(1).join('<br>')}</span>`;
           break;
         }
         case 'site': {
@@ -625,17 +628,18 @@ const UI = {
           else s += `<br>Guardianes: ${o.army.filter(Boolean).map(a => `<span class="aChip">${Art.crImg(a.cid, 1)}${D.countWord(a.n).toLowerCase()}</span>`).join('')}<br>${this.threatHtml(Game.armyValue(o.army))}`;
           break;
         }
+        case 'sign': s += `<div class="tipHead">${Art.img(Art.spr('obj_sign'), 2)}<b>${U.esc(o.title)}</b></div><span class="muted">Un cartel: visítalo para leerlo.</span>`; break;
         case 'dwelling': s += `<div class="tipHead">${Art.img(Art.spr('tent'), 2)}<b>Campamento</b></div><br>Recluta: ${D.CR[o.cid].name}<br>Disponibles: ${o.avail} · ${D.CR[o.cid].gold}${Art.resIcon('gold')} c/u`; break;
       }
       const gd = Game.guardOf(o);
-      if (gd) s += `<br><span style="color:#ff8a7a">${Art.uiImg('ui_warn', 1)} Vigilado por ${D.CR[gd.cid].name} · ${D.countWord(gd.n).toLowerCase()}</span>`;
+      if (gd) s += `<br><span style="color:#ff8a7a">${Art.uiImg('ui_warn', 1)} Vigilado por ${U.esc(this.monName(gd))} · ${D.countWord(gd.n).toLowerCase()}</span>`;
       return s;
     }
     s = `${t.name}${G.road[i] ? ' · camino' : ''}`;
     if (G.obst[i]) s += ' · <span class="muted">infranqueable</span>';
     else if (t.cost) s += ` <span class="muted">(coste ${G.road[i] ? D.ROAD_COST : t.cost})</span>`;
     const gm = Game.guardMap().get(i);
-    if (gm) s += `<br><span style="color:#ff8a7a">${Art.uiImg('ui_warn', 1)} Vigilado por ${D.CR[gm.cid].name}</span>`;
+    if (gm) s += `<br><span style="color:#ff8a7a">${Art.uiImg('ui_warn', 1)} Vigilado por ${U.esc(this.monName(gm))}</span>`;
     return s;
   },
 
@@ -1126,6 +1130,8 @@ const UI = {
     if (humans > 1 && !G.online) await this.msg(`Turno de ${p.name}`, `<div class="bigIcon">${Art.img(Art.spr('art_estandarte', { r: p.color }, p.color), 6)}</div><div class="center">Pasa el control a <b style="color:${p.color}">${p.name}</b>.</div>`, ['Comenzar']);
     if (hs.length) this.select('hero', hs[0].id);
     this.refresh();
+    // mapas diseñados: la historia (el primer turno) y los sucesos desde su último turno
+    if (G.scen) await Scen.news(p);
     if (G.day > 1 && (G.day - 1) % 7 === 0 && G.weekMsgFor !== G.day + ':' + p.idx) {
       G.weekMsgFor = G.day + ':' + p.idx;
       this.feed(`Comienza la semana ${Math.floor((G.day - 1) / 7) + 1}: tus castillos tienen nuevas criaturas y la taberna, nuevos héroes.`);
